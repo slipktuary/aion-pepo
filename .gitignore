@@ -1,0 +1,11 @@
+dist/
+*.user
+*.suo
+.vs/
+*.exe
+*.zip
+*.lnk
+*.log
+*.pdb
+.env
+Thumbs.db
