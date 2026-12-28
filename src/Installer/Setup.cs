@@ -66,7 +66,7 @@ namespace AionPepoInstaller
      if(!FitsLink()||!File.Exists(Link))throw new Exception("No se pudo verificar acceso directo");
      using(var key=Registry.CurrentUser.CreateSubKey(UninstallKey)){
        key.SetValue("DisplayName","Aion Pepo");
-       key.SetValue("DisplayVersion","0.4.1");
+       key.SetValue("DisplayVersion","0.4.2");
        key.SetValue("Publisher","Aion Pepo");
        key.SetValue("InstallLocation",Target);
        key.SetValue("DisplayIcon",App);
@@ -97,6 +97,7 @@ namespace AionPepoInstaller
      }
      if(File.Exists(Link)&&FitsLink())File.Delete(Link);
      foreach(string f in Files){string path=Path.Combine(Target,f);if(File.Exists(path)){if(IsLink(path))throw new Exception("Enlace encontrado");File.Delete(path);}}
+     string preference=Path.Combine(Target,".pepo-game-mode");if(File.Exists(preference)&&!IsLink(preference)){string value=File.ReadAllText(preference);if(value=="on"||value=="off")File.Delete(preference);}
      if(File.Exists(SetupFile)){if(IsLink(SetupFile))throw new Exception("Enlace encontrado");File.Delete(SetupFile);}
      using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey)){if(key!=null&&!String.Equals(key.GetValue("InstallLocation") as string,Target,StringComparison.OrdinalIgnoreCase))throw new Exception("Referencia distinta.");}
      Registry.CurrentUser.DeleteSubKey(UninstallKey,false);File.Delete(Marker);
@@ -114,7 +115,7 @@ namespace AionPepoInstaller
        }
        if(args.Length!=0)return 2;
        Application.EnableVisualStyles();
-       if(MessageBox.Show("Instalar Aion Pepo 0.4.1 para tu usuario?\n\nGatito de escritorio, ocho colores y punto rojo opcional.\nSin red, sin administrador, inicio automatico opcional y desactivado por defecto.\n\nSe agrega un acceso directo al menu Inicio y se puede desinstalar desde Configuracion > Aplicaciones.","Aion Pepo - Instalador",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 0;
+       if(MessageBox.Show("Instalar Aion Pepo 0.4.2 para tu usuario?\n\nGatito de escritorio, ocho colores y punto rojo opcional.\nSin red, sin administrador, inicio automatico opcional y desactivado por defecto.\n\nSe agrega un acceso directo al menu Inicio y se puede desinstalar desde Configuracion > Aplicaciones.","Aion Pepo - Instalador",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 0;
        Install();
        if(MessageBox.Show("Aion Pepo ya esta instalado. Queres abrirlo ahora?","Aion Pepo",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)Process.Start(new ProcessStartInfo(App){WorkingDirectory=Target,UseShellExecute=true});
        return 0;

@@ -441,15 +441,58 @@ namespace AionPepo
       }
     }
   }
+  // Local foreground classification only; nothing is recorded or sent.
+  static class GameMode
+  {
+    [StructLayout(LayoutKind.Sequential)]struct Rect{public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+    [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int count);
+    static readonly int OwnPid=Process.GetCurrentProcess().Id;
+    static string PreferencePath{get{return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".pepo-game-mode");}}
+    public static bool LoadPreference(){
+      try{if(File.Exists(PreferencePath)&&(File.GetAttributes(PreferencePath)&FileAttributes.ReparsePoint)==0)return File.ReadAllText(PreferencePath)!="off";}catch{}
+      return true;
+    }
+    public static void SavePreference(bool enabled){
+      if(File.Exists(PreferencePath)&&(File.GetAttributes(PreferencePath)&FileAttributes.ReparsePoint)!=0)throw new IOException("Preferencia es un enlace; no se modifica.");
+      File.WriteAllText(PreferencePath,enabled?"on":"off");
+    }
+    public static bool KnownGame(string name,string title){
+      name=(name??"").ToLowerInvariant();title=title??"";
+      if(name.StartsWith("minecraft",StringComparison.Ordinal)||name=="robloxplayerbeta"||name=="wow"||name=="wowclassic"||name=="wowclassic_t"||name=="fortniteclient-win64-shipping"||name=="cs2"||name=="eldenring"||name=="gta5"||name=="valorant-win64-shipping")return true;
+      return (name=="javaw"||name=="java"||name=="applicationframehost")&&title.IndexOf("minecraft",StringComparison.OrdinalIgnoreCase)>=0;
+    }
+    public static bool IsFullscreen(Rectangle window,Rectangle screen){
+      const int tolerance=4;
+      return window.Width>0&&window.Height>0&&window.Left<=screen.Left+tolerance&&window.Top<=screen.Top+tolerance&&window.Right>=screen.Right-tolerance&&window.Bottom>=screen.Bottom-tolerance;
+    }
+    public static bool ForegroundIsGame(){
+      try{
+        IntPtr hwnd=GetForegroundWindow();if(hwnd==IntPtr.Zero||!IsWindowVisible(hwnd))return false;
+        uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid==0||pid==OwnPid)return false;
+        string name="";try{using(var process=Process.GetProcessById((int)pid))name=process.ProcessName.ToLowerInvariant();}catch{}
+        if(name=="explorer"||name=="startmenuexperiencehost"||name=="shellexperiencehost"||name=="searchhost"||name=="lockapp")return false;
+        string title="";
+        if(name=="javaw"||name=="java"||name=="applicationframehost"){var text=new System.Text.StringBuilder(256);GetWindowText(hwnd,text,text.Capacity);title=text.ToString();}
+        if(KnownGame(name,title))return true;
+        Rect rect;if(!GetWindowRect(hwnd,out rect))return false;
+        return IsFullscreen(Rectangle.FromLTRB(rect.Left,rect.Top,rect.Right,rect.Bottom),Screen.FromHandle(hwnd).Bounds);
+      }catch{return false;}
+    }
+  }
+
   sealed class ControlPanel : Form
   {
-    Overlay overlay;bool paused=false,exitRequested=false,firstShown=false;readonly bool startupMode;
-    Label status;Button toggle;CheckBox point,startup,taskbar;CursorLease cursor=new CursorLease();
-    NotifyIcon tray;Icon trayImage;ContextMenuStrip trayMenu;ToolStripMenuItem pauseMenu,pointMenu,startMenu,barMenu;
+    Overlay overlay;bool paused=false,gamePaused=false,overlayRunning=false,overlayFailed=false,exitRequested=false,firstShown=false;readonly bool startupMode;
+    Label status;Button toggle;CheckBox point,startup,taskbar,game;CursorLease cursor=new CursorLease();
+    NotifyIcon tray;Icon trayImage;ContextMenuStrip trayMenu;ToolStripMenuItem pauseMenu,pointMenu,startMenu,barMenu,gameMenu;
     System.Windows.Forms.Timer commands;EventWaitHandle showSignal,quitSignal;
     public ControlPanel(bool startupMode){
       this.startupMode=startupMode;
-      Text="Aion Pepo / 0.4.1";Size=new Size(350,372);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
+      Text="Aion Pepo / 0.4.2";Size=new Size(350,400);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
       var title=new Label{Text="PEPO  /  MASCOTA DE ESCRITORIO",Font=new Font("Segoe UI",11,FontStyle.Bold),Left=16,Top=12,Width=310,Height=26};
       status=new Label{Text="Modo local - sin red, sin teclado",Left=16,Top=44,Width=310,Height=32};
       var sizeText=new Label{Text="Tamaño",Left=16,Top=83,Width=80};
@@ -460,10 +503,10 @@ namespace AionPepo
       startup=new CheckBox{Text="Iniciar con Windows",Left=16,Top=195,Width=305,Height=26,Enabled=StartupPreference.CanSet};
       try{startup.Checked=StartupPreference.Enabled();}catch{startup.Enabled=false;}
       taskbar=new CheckBox{Text="Jugar sobre barra de tareas",Checked=true,Left=16,Top=222,Width=305,Height=26};
-      toggle=new Button{Text="Pausar",Left=16,Top=265,Width=100,Height=34};
-      var hide=new Button{Text="Ocultar",Left=125,Top=265,Width=100,Height=34};
-      var quit=new Button{Text="Salir",Left=234,Top=265,Width=87,Height=34};
-      Controls.AddRange(new Control[]{title,status,sizeText,slider,dotLabel,dotSlider,point,startup,taskbar,toggle,hide,quit});
+      game=new CheckBox{Text="Pausar en juegos / pantalla completa",Checked=GameMode.LoadPreference(),Left=16,Top=250,Width=310,Height=26}; toggle=new Button{Text="Pausar",Left=16,Top=293,Width=100,Height=34};
+      var hide=new Button{Text="Ocultar",Left=125,Top=293,Width=100,Height=34};
+      var quit=new Button{Text="Salir",Left=234,Top=293,Width=87,Height=34};
+      Controls.AddRange(new Control[]{title,status,sizeText,slider,dotLabel,dotSlider,point,startup,taskbar,game,toggle,hide,quit});
       trayImage=TrayArt.Create();Icon=trayImage;trayMenu=new ContextMenuStrip();
       trayMenu.Items.Add("Abrir panel",null,delegate{ShowPanel();});
       pauseMenu=new ToolStripMenuItem("Pausar",null,delegate{TogglePause();});
@@ -471,18 +514,18 @@ namespace AionPepo
       pointMenu=new ToolStripMenuItem("Punto rojo",null,delegate{point.Checked=!point.Checked;}){Checked=true};
       startMenu=new ToolStripMenuItem("Iniciar con Windows",null,delegate{startup.Checked=!startup.Checked;ApplyStartup();}){Checked=startup.Checked,Enabled=startup.Enabled};
       barMenu=new ToolStripMenuItem("Jugar sobre barra",null,delegate{taskbar.Checked=!taskbar.Checked;}){Checked=true};
-      trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);trayMenu.Items.Add(barMenu);
+      gameMenu=new ToolStripMenuItem("Pausar en juegos",null,delegate{game.Checked=!game.Checked;}){Checked=game.Checked}; trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);trayMenu.Items.Add(barMenu);trayMenu.Items.Add(gameMenu);
       trayMenu.Items.Add(new ToolStripSeparator());
       trayMenu.Items.Add("Salir de Pepo",null,delegate{ExitPepo();});
       tray=new NotifyIcon{Icon=trayImage,Text="Aion Pepo",ContextMenuStrip=trayMenu,Visible=true};
       tray.DoubleClick+=delegate{ShowPanel();};
       overlay=new Overlay();
-      overlay.Failed=delegate(string msg){cursor.Disable();status.Text=msg;toggle.Enabled=false;pauseMenu.Enabled=false;tray.Text="Aion Pepo - error";};
+      overlay.Failed=delegate(string msg){overlayRunning=false;overlayFailed=true;cursor.Disable();status.Text=msg;toggle.Enabled=false;pauseMenu.Enabled=false;tray.Text="Aion Pepo - error";};
       overlay.PaletteChanged=delegate(string name){status.Text="Pelaje: "+name+" | sin red, sin teclado";};
       slider.ValueChanged+=delegate{overlay.PetSize=slider.Value;};
-      dotSlider.ValueChanged+=delegate{cursor.DotDiameter=dotSlider.Value;if(point.Checked&&!paused&&!cursor.Enable())point.Checked=false;};
-      taskbar.CheckedChanged+=delegate{overlay.TaskbarMode=taskbar.Checked;barMenu.Checked=taskbar.Checked;};
-      point.CheckedChanged+=delegate{pointMenu.Checked=point.Checked;if(!point.Checked||paused)cursor.Disable();else if(!cursor.Enable()){point.Checked=false;status.Text="Punto no disponible; cursor original conservado.";}};
+      dotSlider.ValueChanged+=delegate{cursor.DotDiameter=dotSlider.Value;if(point.Checked&&!paused&&!gamePaused&&!cursor.Enable())point.Checked=false;};
+      taskbar.CheckedChanged+=delegate{overlay.TaskbarMode=taskbar.Checked;barMenu.Checked=taskbar.Checked;}; game.CheckedChanged+=delegate{gameMenu.Checked=game.Checked;try{GameMode.SavePreference(game.Checked);}catch{}RefreshGameMode(true);};
+      point.CheckedChanged+=delegate{pointMenu.Checked=point.Checked;if(!point.Checked||paused||gamePaused)cursor.Disable();else if(!cursor.Enable()){point.Checked=false;status.Text="Punto no disponible; cursor original conservado.";}};
       startup.Click+=delegate{ApplyStartup();};
       toggle.Click+=delegate{TogglePause();};
       hide.Click+=delegate{HidePanel();};
@@ -490,24 +533,38 @@ namespace AionPepo
       showSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v032-Show");
       quitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v032-Quit");
       commands=new System.Windows.Forms.Timer{Interval=250};
-      commands.Tick+=delegate{if(quitSignal.WaitOne(0)){ExitPepo();return;}if(showSignal.WaitOne(0))ShowPanel();};commands.Start();
+      commands.Tick+=delegate{if(quitSignal.WaitOne(0)){ExitPepo();return;}if(showSignal.WaitOne(0))ShowPanel();if(firstShown)RefreshGameMode(false);};commands.Start();
     }
     void ApplyStartup(){
       try{StartupPreference.Set(startup.Checked);status.Text=startup.Checked?"Pepo se iniciara con Windows.":"Inicio automatico desactivado.";}
       catch(Exception ex){try{startup.Checked=StartupPreference.Enabled();}catch{}status.Text=ex.Message;}
       startMenu.Checked=startup.Checked;
     }
-    void TogglePause(){
-      paused=!paused;overlay.Pause(paused);if(paused)cursor.Disable();else if(point.Checked&&!cursor.Enable())point.Checked=false;
-      toggle.Text=paused?"Reanudar":"Pausar";pauseMenu.Text=toggle.Text;status.Text=paused?"Pausado":"Modo local - sin red, sin teclado";tray.Text=paused?"Aion Pepo - pausado":"Aion Pepo";
+    void RefreshGameMode(bool force){
+      bool detected=game.Checked&&GameMode.ForegroundIsGame();
+      if(force||detected!=gamePaused){gamePaused=detected;ApplyPauseState();}
+    }
+    void TogglePause(){paused=!paused;RefreshGameMode(true);}
+    void ApplyPauseState(){
+      bool effective=paused||gamePaused||overlayFailed;
+      if(effective){
+        if(overlayRunning){overlay.Pause(true);overlayRunning=false;}
+        cursor.Disable();
+      }else{
+        if(!overlayRunning){overlayRunning=true;overlay.Pause(false);}
+        if(point.Checked&&!cursor.Enable())point.Checked=false;
+      }
+      toggle.Text=paused?"Reanudar":"Pausar";pauseMenu.Text=toggle.Text;
+      status.Text=overlayFailed?"Error de mascota; cursor original.":paused?"Pausado manualmente":gamePaused?"Juego/pantalla completa: pausado":"Modo local - sin red, sin teclado";
+      tray.Text=paused?"Aion Pepo - pausado":gamePaused?"Aion Pepo - pausa en juego":"Aion Pepo";
     }
     void HidePanel(){if(!exitRequested)Hide();}
     void ShowPanel(){if(exitRequested)return;Show();WindowState=FormWindowState.Normal;Activate();}
     void ExitPepo(){if(exitRequested)return;exitRequested=true;Close();}
     protected override void OnResize(EventArgs e){base.OnResize(e);if(firstShown&&WindowState==FormWindowState.Minimized)HidePanel();}
     protected override void OnShown(EventArgs e){
-      base.OnShown(e);if(firstShown)return;firstShown=true;overlay.Show();
-      if(point.Checked){if(!cursor.Enable()){point.Checked=false;status.Text="Cursor original conservado.";}else status.Text="Punto rojo activo | sin red, sin teclado";}
+      base.OnShown(e);if(firstShown)return;firstShown=true;RefreshGameMode(true);
+
       if(startupMode)BeginInvoke(new Action(HidePanel));
     }
     protected override void OnFormClosing(FormClosingEventArgs e){
@@ -542,7 +599,7 @@ namespace AionPepo
           m.Tick(500,1060,.033,shelf);for(int i=0;i<180;i++)m.Tick(500,1060,.033,shelf);if(!m.Perched||Math.Abs(m.Y-shelf)>.05)return 26;
           int palette=m.PaletteIndex;m.Click(1);m.Tick(500,1060,.033,shelf);if(m.Pose!=Pose.Swat||m.PaletteIndex!=(palette+1)%Art.PaletteCount)return 27;
           m.Tick(500,500,.033);if(m.Perched||m.Y>=shelf)return 28;
-          PointF shoulder=new PointF(67,61),aim=new PointF(92,80);
+          if(!GameMode.KnownGame("javaw","Minecraft 1.21.4")||!GameMode.KnownGame("Minecraft.Windows","")||!GameMode.KnownGame("applicationframehost","Minecraft")||GameMode.KnownGame("javaw","IDE")||!GameMode.IsFullscreen(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1080))||GameMode.IsFullscreen(new Rectangle(0,0,1920,1040),new Rectangle(0,0,1920,1080)))return 32; PointF shoulder=new PointF(67,61),aim=new PointF(92,80);
           var exact=SwatAim.Tip(shoulder,aim,.17);if(Math.Abs(exact.X-aim.X)>.01||Math.Abs(exact.Y-aim.Y)>.01)return 30;
           var far=SwatAim.Tip(shoulder,new PointF(180,180),.17);if(Math.Sqrt((far.X-67)*(far.X-67)+(far.Y-61)*(far.Y-61))>36.01)return 31;
           using(var board=new Bitmap(840,280))using(var g2=Graphics.FromImage(board)){
