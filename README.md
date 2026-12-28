@@ -4,7 +4,7 @@ A tiny, colorful desktop cat for Windows. Pepo chases your pointer, jumps and ch
 
 ![Pepo's eight coats and poses](assets/pepo-preview.png)
 
-![Pepo swatting at a pointer below the taskbar edge](assets/pepo-taskbar.png)
+![Pepo aiming at the pointer with short-reach swats](assets/pepo-aim.png)
 
 ## Download · Descargar
 
@@ -16,7 +16,7 @@ Descargá el ZIP de Windows en Releases, extraelo y ejecutá el instalador. Busc
 
 - Eight original color palettes; left/right mouse button presses change coat and trigger a jump.
 - Smooth radial 2D chase and adjustable size.
-- Optional taskbar play mode: Pepo perches on the top edge of the visible bottom taskbar, follows the pointer horizontally, and swats playfully. Move away to return to free chase. No mouse clicks are simulated.
+- Optional taskbar play mode: Pepo perches on the top edge of the visible bottom taskbar, follows the pointer horizontally, and swats playfully toward the actual pointer, leaning from its rear paws with a short natural reach. Move away to return to free chase. No mouse clicks are simulated.
 - Optional temporary red pointer for normal and link cursors; default diameter 7 px, adjustable from 4 to 18 px. Text and resize cursors stay intact.
 - System tray cat icon: double-click to open the panel, right-click for settings and exit.
 - Close (X), minimize, or Hide keep Pepo in the tray; **Exit** closes it and restores the Windows cursor.
@@ -27,7 +27,7 @@ Descargá el ZIP de Windows en Releases, extraelo y ejecutá el instalador. Busc
 
 Pepo runs offline: no accounts, telemetry, network calls, keyboard hooks, or stored activity. It queries pointer position and registers Raw Input only for mouse button events, without suppressing or injecting them. No system service or scheduled task is installed. The optional red pointer temporarily replaces normal/link cursor images without writing the saved cursor scheme. Pausing, disabling the red point or exiting restores the Windows cursor scheme. A watchdog process checks the exact parent process and restores the scheme if it exits unexpectedly. If needed, close Pepo and run `AionPepo.exe --restore-cursor` from the installation folder.
 
-This is unsigned hobby software, not a security-certified product. Hardware, screen scaling and Windows configurations vary. The self-test exercises motion, color transitions, cursor loading without changing it, tray icon rendering, taskbar detection, perch and swat transitions, small cursor loading, and an isolated temporary shortcut. The interactive Windows overlay and installer have been tested on one Windows 11 PC; do not assume every configuration is validated.
+This is unsigned hobby software, not a security-certified product. Hardware, screen scaling and Windows configurations vary. The self-test exercises motion, color transitions, cursor loading without changing it, tray icon rendering, taskbar detection, perch, swat transitions and cursor-targeted reach limits, small cursor loading, and an isolated temporary shortcut. The interactive Windows overlay and installer have been tested on one Windows 11 PC; do not assume every configuration is validated.
 
 ## Build from source · Compilación
 

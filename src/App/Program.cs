@@ -27,7 +27,7 @@ namespace AionPepo
         Perched=true;
         if(Jump>0){Jump=0;Swat=.34;Cooldown=.7;}
         if(Math.Abs(dx)>6)Right=dx>0;
-        double goal=mx-(Right?1:-1)*Gap*.77;
+        double goal=mx-(Right?1:-1)*Gap*.54;
         double step=(goal-X)*(1-Math.Exp(-26*dt)); double limit=3500*dt;
         if(Math.Abs(goal-X)<.75)step=0;
         step=Math.Max(-limit,Math.Min(limit,step));X+=step;
@@ -38,7 +38,9 @@ namespace AionPepo
         if(mouseMotion>.65||Speed>9){Still=0;Phase+=dt*Math.Min(32,6+Speed*.064);}
         else{Still+=dt;Phase+=dt*2;}
         // Paw animation only, never injects a mouse click.
-        if(Cooldown<=0&&Still<1.5&&Math.Abs(mx-X)<Gap*1.45&&Math.Abs(my-perchY)<Gap*2.35&&Math.Abs(Y-perchY)<3){
+        double shoulderX=X+(Right?1:-1)*Gap*.30,shoulderY=Y+Gap*.20;
+        double aimDistance=Math.Sqrt((mx-shoulderX)*(mx-shoulderX)+(my-shoulderY)*(my-shoulderY));
+        if(Cooldown<=0&&Still<1.5&&aimDistance<Gap*1.15&&Math.Abs(Y-perchY)<3){
           Swat=.34;Cooldown=.72;
         }
         Pose=Swat>0?Pose.Swat:Speed>9?Pose.Walk:Still>4?Pose.Sleep:Pose.Idle;
@@ -74,6 +76,18 @@ namespace AionPepo
       return work.Bottom-size*.25;
     }
   }
+  static class SwatAim
+  {
+    public static PointF Tip(PointF shoulder,PointF target,double remaining){
+      double dx=target.X-shoulder.X,dy=target.Y-shoulder.Y,d=Math.Sqrt(dx*dx+dy*dy);
+      if(d>36){dx*=36/d;dy*=36/d;}
+      // Quick attack, short contact at target, then gentle retraction.
+      double t=Math.Max(0,Math.Min(1,1-remaining/.34));
+      double extend=t<.32?t/.32:t<.55?1:(1-t)/.45;
+      extend=extend*extend*(3-2*extend);
+      return new PointF(shoulder.X+(float)(7+(dx-7)*extend),shoulder.Y+(float)(9+(dy-9)*extend));
+    }
+  }
   static class Art
   {
     static Color Ink=Color.FromArgb(55,39,52),Pink=Color.FromArgb(240,122,132);
@@ -102,19 +116,30 @@ namespace AionPepo
       using(var b=new SolidBrush(c))g.FillPolygon(b,points);
       using(var p=new Pen(Ink,1.6f)){p.LineJoin=LineJoin.Round;g.DrawPolygon(p,points);}
     }
-    public static Bitmap Frame(Pose pose,double phase,bool right,double jump,int size,int palette=0,double tilt=0)
+    public static Bitmap Frame(Pose pose,double phase,bool right,double jump,int size,int palette=0,double tilt=0,int padding=0,double aimX=Double.NaN,double aimY=Double.NaN)
     {
       palette=((palette%PaletteCount)+PaletteCount)%PaletteCount;
       Color Orange=Shade(palette,0),Dark=Shade(palette,1),Cream=Shade(palette,2),Green=Shade(palette,3);
-      var image=new Bitmap(size,size,PixelFormat.Format32bppPArgb);
+      var image=new Bitmap(size+padding*2,size+padding*2,PixelFormat.Format32bppPArgb);
       using(Graphics g=Graphics.FromImage(image)){
         g.Clear(Color.Transparent);g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
-        g.ScaleTransform(size/120f,size/120f);g.TranslateTransform(10,10);
+        g.TranslateTransform(padding,padding);g.ScaleTransform(size/120f,size/120f);g.TranslateTransform(10,10);
         if(!right){g.TranslateTransform(100,0);g.ScaleTransform(-1,1);}
         float lift=pose==Pose.Pounce?(float)(16*Math.Sin(Math.PI*Math.Min(1,jump/.42))):pose==Pose.Walk?(float)Math.Abs(Math.Sin(phase))*3:0;
         Oval(g,Color.FromArgb(42,0,0,0),20,75,65,10,false);
         g.TranslateTransform(0,-lift);
         g.TranslateTransform(50,52);g.RotateTransform((float)(right?tilt:-tilt));g.TranslateTransform(-50,-52);
+        // Lean from the rear paws, keeping the hind foot on the shelf as the front paw reaches.
+        if(pose==Pose.Swat&&!Double.IsNaN(aimX)&&!Double.IsNaN(aimY)){
+          var desired=new[]{P((float)aimX,(float)aimY)};
+          using(var inv=g.Transform){inv.Invert();inv.TransformPoints(desired);}
+          double dx=desired[0].X-67,dy=desired[0].Y-61;
+          double angle=Math.Max(-25,Math.Min(25,Math.Atan2(dy,Math.Max(6,Math.Abs(dx)))*180/Math.PI));
+          if(dx<0)angle*=.45;
+          double t=Math.Max(0,Math.Min(1,1-jump/.34));
+          double e=t<.32?t/.32:t<.55?1:(1-t)/.45;e=e*e*(3-2*e);
+          g.TranslateTransform(35,78);g.RotateTransform((float)(angle*e));g.TranslateTransform(-35,-78);
+        }
         bool sleeping=pose==Pose.Sleep;
         float sway=sleeping?0:(float)Math.Sin(phase*.7)*4;
         using(var tail=new GraphicsPath()){
@@ -164,13 +189,28 @@ namespace AionPepo
           Stroke(g,Ink,1.2f,P(58,48),P(51,46));
           Stroke(g,Ink,1.2f,P(58,51),P(50,52));
           if(pose==Pose.Swat){
-            float reach=(float)Math.Sin(Math.PI*Math.Max(0,Math.Min(1,jump/.34)));
-            float px=75+13*reach,py=66+18*reach;
-            Stroke(g,Ink,12,P(67,61),P(px,py));Stroke(g,Orange,8,P(67,61),P(px,py));
-            Oval(g,Cream,px-5,py-5,12,11);
-            if(reach>.35){
-              Stroke(g,Color.FromArgb(220,255,218,160),1.7f,P(94,62),P(98,70),P(97,77));
-              Stroke(g,Color.FromArgb(170,255,218,160),1.3f,P(99,64),P(103,73));
+            PointF shoulder=P(67,61),target=P(90,92);
+            if(!Double.IsNaN(aimX)&&!Double.IsNaN(aimY)){
+              var points=new[]{P((float)aimX,(float)aimY)};
+              using(var inverse=g.Transform){inverse.Invert();inverse.TransformPoints(points);}
+              target=points[0];
+            }
+            PointF tip=SwatAim.Tip(shoulder,target,jump);
+            float vx=tip.X-shoulder.X,vy=tip.Y-shoulder.Y;
+            float length=(float)Math.Max(1,Math.Sqrt(vx*vx+vy*vy)),nx=-vy/length,ny=vx/length;
+            float bend=Math.Min(6,length*.16f);
+            PointF c1=P(shoulder.X+vx*.30f+nx*bend,shoulder.Y+vy*.30f+ny*bend);
+            PointF c2=P(shoulder.X+vx*.72f+nx*bend*.55f,shoulder.Y+vy*.72f+ny*bend*.55f);
+            using(var arm=new GraphicsPath()){
+              arm.AddBezier(shoulder,c1,c2,tip);
+              using(var outline=new Pen(Ink,11)){outline.StartCap=LineCap.Round;outline.EndCap=LineCap.Round;g.DrawPath(outline,arm);}
+              using(var fur=new Pen(Orange,7.3f)){fur.StartCap=LineCap.Round;fur.EndCap=LineCap.Round;g.DrawPath(fur,arm);}
+            }
+            Oval(g,Cream,tip.X-5.7f,tip.Y-5.1f,11.4f,10.2f);
+            if(length>17){
+              // Small motion marks around the actual moving paw, not a fixed target.
+              Stroke(g,Color.FromArgb(200,255,218,160),1.5f,P(tip.X-vx/length*7+nx*8,tip.Y-vy/length*7+ny*8),P(tip.X+nx*9,tip.Y+ny*9));
+              Stroke(g,Color.FromArgb(160,255,218,160),1.3f,P(tip.X-vx/length*9-nx*8,tip.Y-vy/length*9-ny*8),P(tip.X-nx*9,tip.Y-ny*9));
             }
           }
           if(pose==Pose.Pounce){
@@ -263,11 +303,14 @@ namespace AionPepo
         int n=PetSize; Rectangle bounds=SystemInformation.VirtualScreen;
         int x=Math.Max(bounds.Left,Math.Min(bounds.Right-n,(int)motion.X-n/2));
         int y=Math.Max(bounds.Top,Math.Min(bounds.Bottom-n,(int)motion.Y-n/2));
-        using(var bmp=Art.Frame(motion.Pose,motion.Phase,motion.Right,motion.Pose==Pose.Swat?motion.Swat:motion.Jump,n,motion.PaletteIndex,motion.Tilt)){
+        // Expand only the transparent render surface while swatting; the body retains its anchor.
+        int pad=motion.Pose==Pose.Swat?n:0;
+        int drawX=x-pad,drawY=y-pad,canvas=n+pad*2;
+        using(var bmp=Art.Frame(motion.Pose,motion.Phase,motion.Right,motion.Pose==Pose.Swat?motion.Swat:motion.Jump,n,motion.PaletteIndex,motion.Tilt,pad,mouse.X-drawX,mouse.Y-drawY)){
           IntPtr screen=IntPtr.Zero, mem=IntPtr.Zero, hb=IntPtr.Zero, old=IntPtr.Zero;
           try{
             screen=Native.GetDC(IntPtr.Zero);mem=Native.CreateCompatibleDC(screen);hb=bmp.GetHbitmap(Color.FromArgb(0));old=Native.SelectObject(mem,hb);
-            var dst=new Native.Pt(x,y);var origin=new Native.Pt(0,0);var sz=new Native.Sz(n,n);
+            var dst=new Native.Pt(drawX,drawY);var origin=new Native.Pt(0,0);var sz=new Native.Sz(canvas,canvas);
             var blend=new Native.Blend{Op=0,Flags=0,Alpha=255,Format=1};
             if(!Native.UpdateLayeredWindow(Handle,screen,ref dst,ref sz,mem,ref origin,0,ref blend,2))throw new InvalidOperationException("UpdateLayeredWindow: "+Marshal.GetLastWin32Error());
           }finally{
@@ -406,7 +449,7 @@ namespace AionPepo
     System.Windows.Forms.Timer commands;EventWaitHandle showSignal,quitSignal;
     public ControlPanel(bool startupMode){
       this.startupMode=startupMode;
-      Text="Aion Pepo / 0.4.0";Size=new Size(350,372);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
+      Text="Aion Pepo / 0.4.1";Size=new Size(350,372);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
       var title=new Label{Text="PEPO  /  MASCOTA DE ESCRITORIO",Font=new Font("Segoe UI",11,FontStyle.Bold),Left=16,Top=12,Width=310,Height=26};
       status=new Label{Text="Modo local - sin red, sin teclado",Left=16,Top=44,Width=310,Height=32};
       var sizeText=new Label{Text="Tamaño",Left=16,Top=83,Width=80};
@@ -499,6 +542,19 @@ namespace AionPepo
           m.Tick(500,1060,.033,shelf);for(int i=0;i<180;i++)m.Tick(500,1060,.033,shelf);if(!m.Perched||Math.Abs(m.Y-shelf)>.05)return 26;
           int palette=m.PaletteIndex;m.Click(1);m.Tick(500,1060,.033,shelf);if(m.Pose!=Pose.Swat||m.PaletteIndex!=(palette+1)%Art.PaletteCount)return 27;
           m.Tick(500,500,.033);if(m.Perched||m.Y>=shelf)return 28;
+          PointF shoulder=new PointF(67,61),aim=new PointF(92,80);
+          var exact=SwatAim.Tip(shoulder,aim,.17);if(Math.Abs(exact.X-aim.X)>.01||Math.Abs(exact.Y-aim.Y)>.01)return 30;
+          var far=SwatAim.Tip(shoulder,new PointF(180,180),.17);if(Math.Sqrt((far.X-67)*(far.X-67)+(far.Y-61)*(far.Y-61))>36.01)return 31;
+          using(var board=new Bitmap(840,280))using(var g2=Graphics.FromImage(board)){
+            g2.Clear(Color.FromArgb(32,35,44));
+            for(int i=0;i<3;i++){
+              int ax=i==0?190:i==1?170:86,ay=i==0?181:i==1?112:181;
+              using(var bar=new SolidBrush(Color.FromArgb(55,58,68)))g2.FillRectangle(bar,i*280,174,280,106);
+              using(var im=Art.Frame(Pose.Swat,1.5,i!=2,.17,145,i+1,0,64,ax,ay))g2.DrawImage(im,i*280,0);
+              using(var pb=new SolidBrush(Color.FromArgb(241,57,51)))g2.FillEllipse(pb,i*280+ax-3,ay-3,7,7);
+            }
+            board.Save(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"preview-zarpazo.png"),ImageFormat.Png);
+          }
           string small=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"red-dot-small-test.cur");CursorLease.WriteCursor(small,4);IntPtr sh=Native.LoadCursorFromFile(small);if(sh==IntPtr.Zero)return 29;Native.DestroyCursor(sh);File.Delete(small);
           using(var preview=new Bitmap(440,180))using(var pg=Graphics.FromImage(preview))using(var cat=Art.Frame(Pose.Swat,1.3,true,.17,145,1,0))using(var bar=new SolidBrush(Color.FromArgb(48,50,60)))using(var dot=new SolidBrush(Color.FromArgb(241,57,51))){pg.Clear(Color.FromArgb(30,32,40));pg.FillRectangle(bar,0,130,440,50);pg.DrawImage(cat,140,21);pg.FillEllipse(dot,263,145,7,7);preview.Save(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"preview-taskbar.png"),ImageFormat.Png);}
           using(var sheet=new Bitmap(800,440))using(var g=Graphics.FromImage(sheet)){
