@@ -10,18 +10,41 @@ using System.Threading;
 
 namespace AionPepo
 {
-  enum Pose { Idle, Walk, Pounce, Sleep }
+  enum Pose { Idle, Walk, Pounce, Sleep, Swat }
   sealed class Motion
   {
-    public double X,Y,Phase,Still,Jump; public bool Right=true,Started=false; public Pose Pose; public int PaletteIndex;
-    public void Click(int count){if(count>0){PaletteIndex=(PaletteIndex+count)%Art.PaletteCount;Jump=.42;Still=0;}}
+    public double X,Y,Phase,Still,Jump,Swat,Cooldown; public bool Perched; public bool Right=true,Started=false; public Pose Pose; public int PaletteIndex;
+    public void Click(int count){if(count>0){PaletteIndex=(PaletteIndex+count)%Art.PaletteCount;if(Perched){Swat=.34;Cooldown=.7;Jump=0;}else Jump=.42;Still=0;}}
     public double Tilt,Speed,LastMX,LastMY; public double Gap=40;
-    public void Tick(double mx,double my,double dt)
+    public void Tick(double mx,double my,double dt,double perchY=Double.NaN)
     {
       dt=Math.Max(.001,Math.Min(dt,.10));
       if(!Started){X=mx-Gap;Y=my+8;LastMX=mx;LastMY=my;Started=true;}
       double mouseMotion=Math.Sqrt((mx-LastMX)*(mx-LastMX)+(my-LastMY)*(my-LastMY));LastMX=mx;LastMY=my;
       double dx=mx-X,dy=my-Y,dist=Math.Sqrt(dx*dx+dy*dy);
+      Cooldown=Math.Max(0,Cooldown-dt);Swat=Math.Max(0,Swat-dt);
+      if(!Double.IsNaN(perchY)){
+        Perched=true;
+        if(Jump>0){Jump=0;Swat=.34;Cooldown=.7;}
+        if(Math.Abs(dx)>6)Right=dx>0;
+        double goal=mx-(Right?1:-1)*Gap*.77;
+        double step=(goal-X)*(1-Math.Exp(-26*dt)); double limit=3500*dt;
+        if(Math.Abs(goal-X)<.75)step=0;
+        step=Math.Max(-limit,Math.Min(limit,step));X+=step;
+        // Land on the shelf with feet on the visible bar edge and never sink below it.
+        Y=Math.Min(perchY,Y+(perchY-Y)*(1-Math.Exp(-27*dt)));
+        if(Math.Abs(Y-perchY)<.8)Y=perchY;
+        Speed=Math.Abs(step)/dt;Tilt*=Math.Exp(-22*dt);
+        if(mouseMotion>.65||Speed>9){Still=0;Phase+=dt*Math.Min(32,6+Speed*.064);}
+        else{Still+=dt;Phase+=dt*2;}
+        // Paw animation only, never injects a mouse click.
+        if(Cooldown<=0&&Still<1.5&&Math.Abs(mx-X)<Gap*1.45&&Math.Abs(my-perchY)<Gap*2.35&&Math.Abs(Y-perchY)<3){
+          Swat=.34;Cooldown=.72;
+        }
+        Pose=Swat>0?Pose.Swat:Speed>9?Pose.Walk:Still>4?Pose.Sleep:Pose.Idle;
+        return;
+      }
+      Perched=false;Swat=0;
       if(dist>0.01){
         // Radial chase from ANY direction, with a small orbit gap around the exact cursor hotspot.
         double step=(dist-Gap)*(1-Math.Exp(-22*dt));
@@ -40,6 +63,17 @@ namespace AionPepo
     }
   }
 
+  static class TaskbarGeometry
+  {
+    // Work area excludes reserved taskbar: detect an actually reserved lower edge.
+    public static double Perch(Rectangle bounds,Rectangle work,int mouseY,int size,bool latched){
+      int height=bounds.Bottom-work.Bottom;
+      if(height<8||height>bounds.Height/3)return Double.NaN;
+      double threshold=latched?Math.Max(100,size*1.45):Math.Max(60,size*.90);
+      if(mouseY<work.Bottom-threshold||mouseY>=bounds.Bottom)return Double.NaN;
+      return work.Bottom-size*.25;
+    }
+  }
   static class Art
   {
     static Color Ink=Color.FromArgb(55,39,52),Pink=Color.FromArgb(240,122,132);
@@ -129,6 +163,16 @@ namespace AionPepo
           Stroke(g,Ink,1.4f,P(82,49),P(80,51),P(77,50));
           Stroke(g,Ink,1.2f,P(58,48),P(51,46));
           Stroke(g,Ink,1.2f,P(58,51),P(50,52));
+          if(pose==Pose.Swat){
+            float reach=(float)Math.Sin(Math.PI*Math.Max(0,Math.Min(1,jump/.34)));
+            float px=75+13*reach,py=66+18*reach;
+            Stroke(g,Ink,12,P(67,61),P(px,py));Stroke(g,Orange,8,P(67,61),P(px,py));
+            Oval(g,Cream,px-5,py-5,12,11);
+            if(reach>.35){
+              Stroke(g,Color.FromArgb(220,255,218,160),1.7f,P(94,62),P(98,70),P(97,77));
+              Stroke(g,Color.FromArgb(170,255,218,160),1.3f,P(99,64),P(103,73));
+            }
+          }
           if(pose==Pose.Pounce){
             Oval(g,Orange,76,58,14,12);Oval(g,Cream,83,59,12,10);
             Stroke(g,Color.FromArgb(255,221,115),2.5f,P(89,13),P(94,8));
@@ -166,7 +210,7 @@ namespace AionPepo
   sealed class Overlay : Form
   {
     readonly Motion motion=new Motion(); readonly Stopwatch clock=Stopwatch.StartNew(); double lastFrame; readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer(); bool suspended=false,registered=false;
-    public int PetSize=84; public Action<string> Failed; public Action<string> PaletteChanged;
+    public int PetSize=84; public bool TaskbarMode=true; public Action<string> Failed; public Action<string> PaletteChanged;
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams
     {get{var cp=base.CreateParams;cp.ExStyle|=0x80000|0x20|0x80|0x08000000;return cp;}}
@@ -213,11 +257,13 @@ namespace AionPepo
       try{
         Native.Pt mouse;if(!Native.GetCursorPos(out mouse))return;
         // Raw mouse button edges arrive independently; only position is polled here.
-        double now=clock.Elapsed.TotalSeconds;double dt=lastFrame==0?.016:now-lastFrame;lastFrame=now;motion.Gap=PetSize*.47;motion.Tick(mouse.X,mouse.Y,dt);
+        double now=clock.Elapsed.TotalSeconds;double dt=lastFrame==0?.016:now-lastFrame;lastFrame=now;motion.Gap=PetSize*.47; Screen monitor=Screen.FromPoint(new Point(mouse.X,mouse.Y));
+        double perch=TaskbarMode?TaskbarGeometry.Perch(monitor.Bounds,monitor.WorkingArea,mouse.Y,PetSize,motion.Perched):Double.NaN;
+        motion.Tick(mouse.X,mouse.Y,dt,perch);
         int n=PetSize; Rectangle bounds=SystemInformation.VirtualScreen;
         int x=Math.Max(bounds.Left,Math.Min(bounds.Right-n,(int)motion.X-n/2));
         int y=Math.Max(bounds.Top,Math.Min(bounds.Bottom-n,(int)motion.Y-n/2));
-        using(var bmp=Art.Frame(motion.Pose,motion.Phase,motion.Right,motion.Jump,n,motion.PaletteIndex,motion.Tilt)){
+        using(var bmp=Art.Frame(motion.Pose,motion.Phase,motion.Right,motion.Pose==Pose.Swat?motion.Swat:motion.Jump,n,motion.PaletteIndex,motion.Tilt)){
           IntPtr screen=IntPtr.Zero, mem=IntPtr.Zero, hb=IntPtr.Zero, old=IntPtr.Zero;
           try{
             screen=Native.GetDC(IntPtr.Zero);mem=Native.CreateCompatibleDC(screen);hb=bmp.GetHbitmap(Color.FromArgb(0));old=Native.SelectObject(mem,hb);
@@ -237,21 +283,21 @@ namespace AionPepo
   sealed class CursorLease : IDisposable
   {
     EventWaitHandle armed,ready; Process watcher;
-    public bool Active{get;private set;}
+    public bool Active{get;private set;} public int DotDiameter=7; int appliedDiameter=0;
     static string Token(string guid,string part){return @"Local\AionPepo-"+guid+"-"+part;}
     public static bool Restore(){return Native.SystemParametersInfo(0x57,0,IntPtr.Zero,0);}
-    public static void WriteCursor(string path)
+    public static void WriteCursor(string path,int diameter=7)
     {
-      const int n=32;const int pixels=n*n*4;const int mask=n*4;
+      const int n=32;const int pixels=n*n*4;const int mask=n*4;double radius=Math.Max(4,Math.Min(18,diameter))*.5;
       using(var f=File.Create(path))using(var b=new BinaryWriter(f)){
         b.Write((ushort)0);b.Write((ushort)2);b.Write((ushort)1);
         b.Write((byte)n);b.Write((byte)n);b.Write((byte)0);b.Write((byte)0);b.Write((ushort)16);b.Write((ushort)16);b.Write((uint)(40+pixels+mask));b.Write((uint)22);
         b.Write((uint)40);b.Write(n);b.Write(n*2);b.Write((ushort)1);b.Write((ushort)32);b.Write(0);b.Write(pixels);b.Write(0);b.Write(0);b.Write(0);b.Write(0);
         for(int y=n-1;y>=0;y--)for(int x=0;x<n;x++){
-          double d=Math.Sqrt((x-16.0)*(x-16.0)+(y-16.0)*(y-16.0));int a=(int)(255*Math.Max(0,Math.Min(1,7.2-d)));
-          if(d>5.5){b.Write((byte)225);b.Write((byte)242);b.Write((byte)255);}else{b.Write((byte)51);b.Write((byte)57);b.Write((byte)241);}b.Write((byte)a);
+          double d=Math.Sqrt((x-16.0)*(x-16.0)+(y-16.0)*(y-16.0));int a=(int)(255*Math.Max(0,Math.Min(1,radius+.30-d)));
+          if(d>radius-.85){b.Write((byte)225);b.Write((byte)242);b.Write((byte)255);}else{b.Write((byte)51);b.Write((byte)57);b.Write((byte)241);}b.Write((byte)a);
         }
-        for(int y=n-1;y>=0;y--){uint bits=0;for(int x=0;x<n;x++){double d=Math.Sqrt((x-16.0)*(x-16.0)+(y-16.0)*(y-16.0));if(d>=7.2)bits|=1u<<(31-x);}b.Write((byte)(bits>>24));b.Write((byte)(bits>>16));b.Write((byte)(bits>>8));b.Write((byte)bits);}
+        for(int y=n-1;y>=0;y--){uint bits=0;for(int x=0;x<n;x++){double d=Math.Sqrt((x-16.0)*(x-16.0)+(y-16.0)*(y-16.0));if(d>=radius+.30)bits|=1u<<(31-x);}b.Write((byte)(bits>>24));b.Write((byte)(bits>>16));b.Write((byte)(bits>>8));b.Write((byte)bits);}
       }
     }
     public static int Watch(string[] args){
@@ -277,18 +323,21 @@ namespace AionPepo
       return watcher!=null&&ready.WaitOne(2200)&&!watcher.HasExited;
     }
     public bool Enable(){
-      if(Active)return true;
+      int size=Math.Max(4,Math.Min(18,DotDiameter));
+      if(Active&&appliedDiameter==size)return true;
+      string path=Path.Combine(Path.GetTempPath(),"AionPepo-Cursor-"+Guid.NewGuid().ToString("N")+".cur");
       try{
-        string path=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"red-dot.cur");
-        if(!File.Exists(path)||!StartWatch())return false;
+        if(!StartWatch())return false;
+        WriteCursor(path,size);
         armed.Set();
         foreach(uint id in new uint[]{32512,32649}){
           IntPtr h=Native.LoadCursorFromFile(path);
           if(h==IntPtr.Zero){Disable();return false;}
           if(!Native.SetSystemCursor(h,id)){Disable();return false;}
         }
-        Active=true;return true;
+        Active=true;appliedDiameter=size;return true;
       }catch{Disable();return false;}
+      finally{try{if(File.Exists(path))File.Delete(path);}catch{}}
     }
     public void Disable(){if(armed!=null&&armed.WaitOne(0)){if(Restore())armed.Reset();}Active=false;}
     public void Dispose(){Disable();if(armed!=null)armed.Dispose();if(ready!=null)ready.Dispose();if(watcher!=null)watcher.Dispose();}
@@ -352,30 +401,34 @@ namespace AionPepo
   sealed class ControlPanel : Form
   {
     Overlay overlay;bool paused=false,exitRequested=false,firstShown=false;readonly bool startupMode;
-    Label status;Button toggle;CheckBox point,startup;CursorLease cursor=new CursorLease();
-    NotifyIcon tray;Icon trayImage;ContextMenuStrip trayMenu;ToolStripMenuItem pauseMenu,pointMenu,startMenu;
+    Label status;Button toggle;CheckBox point,startup,taskbar;CursorLease cursor=new CursorLease();
+    NotifyIcon tray;Icon trayImage;ContextMenuStrip trayMenu;ToolStripMenuItem pauseMenu,pointMenu,startMenu,barMenu;
     System.Windows.Forms.Timer commands;EventWaitHandle showSignal,quitSignal;
     public ControlPanel(bool startupMode){
       this.startupMode=startupMode;
-      Text="Aion Pepo / 0.3.2";Size=new Size(350,296);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
+      Text="Aion Pepo / 0.4.0";Size=new Size(350,372);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
       var title=new Label{Text="PEPO  /  MASCOTA DE ESCRITORIO",Font=new Font("Segoe UI",11,FontStyle.Bold),Left=16,Top=12,Width=310,Height=26};
       status=new Label{Text="Modo local - sin red, sin teclado",Left=16,Top=44,Width=310,Height=32};
       var sizeText=new Label{Text="Tamaño",Left=16,Top=83,Width=80};
       var slider=new TrackBar{Minimum=48,Maximum=145,Value=84,TickFrequency=15,Left=90,Top=76,Width=225};
-      point=new CheckBox{Text="Punto rojo (cursor temporal)",Checked=true,Left=16,Top=124,Width=305,Height=25};
-      startup=new CheckBox{Text="Iniciar con Windows",Left=16,Top=152,Width=305,Height=26,Enabled=StartupPreference.CanSet};
+      var dotLabel=new Label{Text="Punto rojo",Left=16,Top=125,Width=82};
+      var dotSlider=new TrackBar{Minimum=4,Maximum=18,Value=7,TickFrequency=2,Left=90,Top=118,Width=225};
+      point=new CheckBox{Text="Punto rojo (cursor temporal)",Checked=true,Left=16,Top=168,Width=305,Height=25};
+      startup=new CheckBox{Text="Iniciar con Windows",Left=16,Top=195,Width=305,Height=26,Enabled=StartupPreference.CanSet};
       try{startup.Checked=StartupPreference.Enabled();}catch{startup.Enabled=false;}
-      toggle=new Button{Text="Pausar",Left=16,Top=200,Width=100,Height=34};
-      var hide=new Button{Text="Ocultar",Left=125,Top=200,Width=100,Height=34};
-      var quit=new Button{Text="Salir",Left=234,Top=200,Width=87,Height=34};
-      Controls.AddRange(new Control[]{title,status,sizeText,slider,point,startup,toggle,hide,quit});
+      taskbar=new CheckBox{Text="Jugar sobre barra de tareas",Checked=true,Left=16,Top=222,Width=305,Height=26};
+      toggle=new Button{Text="Pausar",Left=16,Top=265,Width=100,Height=34};
+      var hide=new Button{Text="Ocultar",Left=125,Top=265,Width=100,Height=34};
+      var quit=new Button{Text="Salir",Left=234,Top=265,Width=87,Height=34};
+      Controls.AddRange(new Control[]{title,status,sizeText,slider,dotLabel,dotSlider,point,startup,taskbar,toggle,hide,quit});
       trayImage=TrayArt.Create();Icon=trayImage;trayMenu=new ContextMenuStrip();
       trayMenu.Items.Add("Abrir panel",null,delegate{ShowPanel();});
       pauseMenu=new ToolStripMenuItem("Pausar",null,delegate{TogglePause();});
       trayMenu.Items.Add(pauseMenu);
       pointMenu=new ToolStripMenuItem("Punto rojo",null,delegate{point.Checked=!point.Checked;}){Checked=true};
       startMenu=new ToolStripMenuItem("Iniciar con Windows",null,delegate{startup.Checked=!startup.Checked;ApplyStartup();}){Checked=startup.Checked,Enabled=startup.Enabled};
-      trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);
+      barMenu=new ToolStripMenuItem("Jugar sobre barra",null,delegate{taskbar.Checked=!taskbar.Checked;}){Checked=true};
+      trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);trayMenu.Items.Add(barMenu);
       trayMenu.Items.Add(new ToolStripSeparator());
       trayMenu.Items.Add("Salir de Pepo",null,delegate{ExitPepo();});
       tray=new NotifyIcon{Icon=trayImage,Text="Aion Pepo",ContextMenuStrip=trayMenu,Visible=true};
@@ -384,6 +437,8 @@ namespace AionPepo
       overlay.Failed=delegate(string msg){cursor.Disable();status.Text=msg;toggle.Enabled=false;pauseMenu.Enabled=false;tray.Text="Aion Pepo - error";};
       overlay.PaletteChanged=delegate(string name){status.Text="Pelaje: "+name+" | sin red, sin teclado";};
       slider.ValueChanged+=delegate{overlay.PetSize=slider.Value;};
+      dotSlider.ValueChanged+=delegate{cursor.DotDiameter=dotSlider.Value;if(point.Checked&&!paused&&!cursor.Enable())point.Checked=false;};
+      taskbar.CheckedChanged+=delegate{overlay.TaskbarMode=taskbar.Checked;barMenu.Checked=taskbar.Checked;};
       point.CheckedChanged+=delegate{pointMenu.Checked=point.Checked;if(!point.Checked||paused)cursor.Disable();else if(!cursor.Enable()){point.Checked=false;status.Text="Punto no disponible; cursor original conservado.";}};
       startup.Click+=delegate{ApplyStartup();};
       toggle.Click+=delegate{TogglePause();};
@@ -439,6 +494,13 @@ namespace AionPepo
           m.Tick(150,50,.033);if(m.Right)return 17;
           for(int i=0;i<450;i++)m.Tick(150,50,.033);if(Math.Abs(Math.Sqrt((150-m.X)*(150-m.X)+(50-m.Y)*(50-m.Y))-m.Gap)>2)return 18;
           string cur=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"red-dot.cur");CursorLease.WriteCursor(cur);IntPtr h=Native.LoadCursorFromFile(cur);if(h==IntPtr.Zero)return 19;Native.DestroyCursor(h);using(var icon=TrayArt.Create())using(var f=File.Create(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"pepo.ico")))icon.Save(f);if(!StartupPreference.SelfTest(Path.GetDirectoryName(Path.GetFullPath(args[1]))))return 22;
+          double shelf=TaskbarGeometry.Perch(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1040),1052,84,false);if(Double.IsNaN(shelf)||Math.Abs(shelf-1019)>0.01)return 24;
+          if(!Double.IsNaN(TaskbarGeometry.Perch(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1040),500,84,false)))return 25;
+          m.Tick(500,1060,.033,shelf);for(int i=0;i<180;i++)m.Tick(500,1060,.033,shelf);if(!m.Perched||Math.Abs(m.Y-shelf)>.05)return 26;
+          int palette=m.PaletteIndex;m.Click(1);m.Tick(500,1060,.033,shelf);if(m.Pose!=Pose.Swat||m.PaletteIndex!=(palette+1)%Art.PaletteCount)return 27;
+          m.Tick(500,500,.033);if(m.Perched||m.Y>=shelf)return 28;
+          string small=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"red-dot-small-test.cur");CursorLease.WriteCursor(small,4);IntPtr sh=Native.LoadCursorFromFile(small);if(sh==IntPtr.Zero)return 29;Native.DestroyCursor(sh);File.Delete(small);
+          using(var preview=new Bitmap(440,180))using(var pg=Graphics.FromImage(preview))using(var cat=Art.Frame(Pose.Swat,1.3,true,.17,145,1,0))using(var bar=new SolidBrush(Color.FromArgb(48,50,60)))using(var dot=new SolidBrush(Color.FromArgb(241,57,51))){pg.Clear(Color.FromArgb(30,32,40));pg.FillRectangle(bar,0,130,440,50);pg.DrawImage(cat,140,21);pg.FillEllipse(dot,263,145,7,7);preview.Save(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"preview-taskbar.png"),ImageFormat.Png);}
           using(var sheet=new Bitmap(800,440))using(var g=Graphics.FromImage(sheet)){
             g.Clear(Color.FromArgb(35,38,50));
             var poses=new[]{Pose.Idle,Pose.Walk,Pose.Pounce,Pose.Sleep,Pose.Idle,Pose.Walk,Pose.Pounce,Pose.Sleep};

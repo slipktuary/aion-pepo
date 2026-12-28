@@ -66,7 +66,7 @@ namespace AionPepoInstaller
      if(!FitsLink()||!File.Exists(Link))throw new Exception("No se pudo verificar acceso directo");
      using(var key=Registry.CurrentUser.CreateSubKey(UninstallKey)){
        key.SetValue("DisplayName","Aion Pepo");
-       key.SetValue("DisplayVersion","0.3.2");
+       key.SetValue("DisplayVersion","0.4.0");
        key.SetValue("Publisher","Aion Pepo");
        key.SetValue("InstallLocation",Target);
        key.SetValue("DisplayIcon",App);
@@ -114,7 +114,7 @@ namespace AionPepoInstaller
        }
        if(args.Length!=0)return 2;
        Application.EnableVisualStyles();
-       if(MessageBox.Show("Instalar Aion Pepo 0.3.2 para tu usuario?\n\nGatito de escritorio, ocho colores y punto rojo opcional.\nSin red, sin administrador, inicio automatico opcional y desactivado por defecto.\n\nSe agrega un acceso directo al menu Inicio y se puede desinstalar desde Configuracion > Aplicaciones.","Aion Pepo - Instalador",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 0;
+       if(MessageBox.Show("Instalar Aion Pepo 0.4.0 para tu usuario?\n\nGatito de escritorio, ocho colores y punto rojo opcional.\nSin red, sin administrador, inicio automatico opcional y desactivado por defecto.\n\nSe agrega un acceso directo al menu Inicio y se puede desinstalar desde Configuracion > Aplicaciones.","Aion Pepo - Instalador",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 0;
        Install();
        if(MessageBox.Show("Aion Pepo ya esta instalado. Queres abrirlo ahora?","Aion Pepo",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)Process.Start(new ProcessStartInfo(App){WorkingDirectory=Target,UseShellExecute=true});
        return 0;

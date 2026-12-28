@@ -2,7 +2,7 @@
 param()
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
-$version='0.3.2'
+$version='0.4.0'
 $dist=Join-Path $root ('dist\'+$version+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 if(Test-Path -LiteralPath $dist){throw 'Build already exists'}
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
