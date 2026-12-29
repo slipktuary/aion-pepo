@@ -1,43 +1,52 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param()
-$ErrorActionPreference='Stop'
-$root=$PSScriptRoot
-$version='0.4.2'
-$dist=Join-Path $root ('dist\'+$version+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
-if(Test-Path -LiteralPath $dist){throw 'Build already exists'}
+
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$version = '0.5.0'
+$dist = Join-Path $root ('dist\' + $version + '-' + [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
+if (Test-Path -LiteralPath $dist) { throw 'Build directory already exists' }
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
-$csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-if(-not(Test-Path -LiteralPath $csc)){$csc=Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'}
-if(-not(Test-Path -LiteralPath $csc)){throw 'Windows .NET Framework C# compiler not found'}
-function Invoke-CheckedProcess($file,$arguments,$cwd){
-  $p=Start-Process -FilePath $file -ArgumentList $arguments -WorkingDirectory $cwd -WindowStyle Hidden -PassThru -Wait
-  if($p.ExitCode -ne 0){throw "$file exited $($p.ExitCode)"}
+
+$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (!(Test-Path -LiteralPath $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
+if (!(Test-Path -LiteralPath $csc)) { throw 'Windows .NET Framework C# compiler not found' }
+$flags = @('/nologo', '/target:winexe', '/optimize+', "/win32icon:$root\assets\pepo.ico",
+    '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:Microsoft.CSharp.dll')
+
+function Invoke-PepoTest([string]$file, [string[]]$arguments) {
+    $proc = Start-Process -FilePath $file -ArgumentList $arguments -WorkingDirectory $dist -WindowStyle Hidden -PassThru -Wait
+    if ($proc.ExitCode -ne 0) { throw "$file $arguments failed with exit code $($proc.ExitCode). See $dist" }
 }
-$app=Join-Path $dist 'AionPepo.exe'
-$source=Join-Path $root 'src\App\Program.cs'
-$template=Join-Path $root 'src\Installer\Setup.cs'
-function Compile-App([string[]]$flags){& $csc /nologo /target:winexe /optimize+ "/out:$app" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll @flags $source;if($LASTEXITCODE -ne 0){throw 'App compilation failed'}}
-Compile-App @()
-Invoke-CheckedProcess $app @('--self-test','preview.png') $dist
-Compile-App @("/win32icon:$dist\pepo.ico")
-Invoke-CheckedProcess $app @('--self-test','preview.png') $dist
-$appHash=(Get-FileHash -LiteralPath $app).Hash
-$cursorHash=(Get-FileHash -LiteralPath "$dist\red-dot.cur").Hash
-$setupSource=[IO.File]::ReadAllText($template).Replace('__APP_SHA256__',$appHash).Replace('__CURSOR_SHA256__',$cursorHash)
-$generated=Join-Path $dist 'Setup.generated.cs'
-[IO.File]::WriteAllText($generated,$setupSource,[Text.UTF8Encoding]::new($true))
-$setup=Join-Path $dist 'AionPepo-Setup.exe'
-$readme=Join-Path $root 'README.md'
-& $csc /nologo /target:winexe /optimize+ "/win32icon:$dist\pepo.ico" "/out:$setup" /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:Microsoft.CSharp.dll "/resource:$app,AionPepo.exe" "/resource:$dist\red-dot.cur,red-dot.cur" "/resource:$readme,README.md" "/resource:$source,Program.cs" $generated
-if($LASTEXITCODE -ne 0){throw 'Installer compilation failed'}
-Invoke-CheckedProcess $setup '--verify' $dist
-$setupHash=(Get-FileHash -LiteralPath $setup).Hash
-$sum=Join-Path $dist 'SHA256SUMS.txt'
-@("$setupHash  AionPepo-Setup.exe","$appHash  AionPepo.exe","$cursorHash  red-dot.cur")|Set-Content -LiteralPath $sum -Encoding ASCII
-$zip=Join-Path $dist "AionPepo-$version-Windows.zip"
-$files=@($setup,$sum,$readme,$source,$template)
-if(Test-Path -LiteralPath (Join-Path $root 'LICENSE')){$files+=(Join-Path $root 'LICENSE')}
-Compress-Archive -LiteralPath $files -DestinationPath $zip
-Write-Output "PASS: build, app self-test and installer verification"
+
+$app = Join-Path $dist 'AionPepo.exe'
+$appSources = @(Get-ChildItem -LiteralPath "$root\src\App" -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName)
+& $csc @flags "/out:$app" @appSources
+if ($LASTEXITCODE -ne 0) { throw 'App compilation failed' }
+Invoke-PepoTest $app @('--test', '.')
+$appHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash
+
+$template = Join-Path $root 'src\Installer\Setup.cs'
+$generated = Join-Path $dist 'Setup.generated.cs'
+$source = [IO.File]::ReadAllText($template).Replace('__APP_SHA256__', $appHash)
+[IO.File]::WriteAllText($generated, $source, [Text.Encoding]::UTF8)
+$installerSources = @(Get-ChildItem -LiteralPath "$root\src\Installer" -Filter '*.cs' -File |
+    Where-Object Name -ne 'Setup.cs' | Sort-Object Name | Select-Object -ExpandProperty FullName)
+$setup = Join-Path $dist 'AionPepo-Setup.exe'
+& $csc @flags "/out:$setup" "/resource:$app,AionPepo.exe" $generated @installerSources
+if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+Invoke-PepoTest $setup @('--verify')
+foreach ($exe in @($app, $setup)) {
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -ne $version) { throw "Unexpected version in $exe" }
+}
+$setupHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+$sum = Join-Path $dist 'SHA256SUMS.txt'
+@("$setupHash  AionPepo-Setup.exe", "$appHash  AionPepo.exe") | Set-Content -LiteralPath $sum -Encoding ASCII
+$zip = Join-Path $dist "AionPepo-$version-Windows.zip"
+$files = @($setup, $app, $sum, "$root\README.md", "$root\LICENSE", "$root\assets", "$root\src", "$root\build.ps1")
+Compress-Archive -LiteralPath $files -DestinationPath $zip -CompressionLevel Optimal
+$zipHash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+"$zipHash  $(Split-Path -Leaf $zip)" | Set-Content -LiteralPath "$zip.sha256" -Encoding ASCII
+Write-Output 'PASS build, app tests, embedded payload and product versions'
 Write-Output $zip
-Get-FileHash -LiteralPath $zip
+Write-Output $zipHash

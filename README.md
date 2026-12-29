@@ -1,57 +1,61 @@
 # Aion Pepo 🐈
 
-A tiny, colorful desktop cat for Windows. Pepo chases your pointer, jumps and changes coat whenever you click, and falls asleep when you stop moving. An original, offline hobby project.
+Un gatito de escritorio para Windows. Pepo persigue el puntero, se agarra al borde de las ventanas y se acomoda a un costado cuando falta espacio para escribir. Funciona sin conexión.
 
-![Pepo's eight coats and poses](assets/pepo-preview.png)
+**[Descargar Aion Pepo 0.5.0 para Windows](https://github.com/slipktuary/aion-pepo/releases/download/v0.5.0/AionPepo-0.5.0-Windows.zip)** · [SHA-256](https://github.com/slipktuary/aion-pepo/releases/download/v0.5.0/AionPepo-0.5.0-Windows.zip.sha256) · [Todas las versiones](https://github.com/slipktuary/aion-pepo/releases)
 
-![Pepo aiming at the pointer with short-reach swats](assets/pepo-aim.png)
+![Los nueve pelajes de Pepo Chibi](assets/chibi.png)
 
-## Download · Descargar
+## Instalación y actualización
 
-Get the Windows ZIP from [Releases](../../releases/latest), extract it, and run `AionPepo-Setup.exe`. No administrator privileges are required. Search for **Aion Pepo** in the Start menu.
+1. Extraé el ZIP en una carpeta nueva. Si tenés una copia portable abierta, cerrala con **Salir de Pepo** desde la bandeja.
+2. Ejecutá **AionPepo-Setup.exe**. Si encuentra una versión anterior instalada para tu usuario, muestra las dos versiones y ofrece **Actualizar**. Conserva la carpeta, la preferencia de inicio con Windows y la pausa en juegos. También puede **Instalar** o **Reparar**.
+3. Abrí **Aion Pepo** desde Inicio. Para usar la versión portable, ejecutá **AionPepo.exe** directamente desde la carpeta extraída.
 
-Descargá el ZIP de Windows en Releases, extraelo y ejecutá el instalador. Buscá **Aion Pepo** en Inicio. Funciona en Windows 10/11 con .NET Framework 4.x. Si Windows bloquea el ejecutable no firmado, **no desactives ninguna protección**. El código está disponible para inspección y compilación local.
+Para Windows 10/11 con .NET Framework 4.x. La instalación por usuario no requiere permisos de administrador. Los binarios no tienen firma digital. Si Windows los bloquea, mantené activas las protecciones. Podés inspeccionar el código y compilarlo localmente.
 
-## Features · Funciones
+## Jugar y trabajar con Pepo
 
-- Eight original color palettes; left/right mouse button presses change coat and trigger a jump.
-- Smooth radial 2D chase and adjustable size.
-- Optional taskbar play mode: Pepo perches on the top edge of the visible bottom taskbar, follows the pointer horizontally, and swats playfully toward the actual pointer, leaning from its rear paws with a short natural reach. Move away to return to free chase. No mouse clicks are simulated.
-- Optional temporary red pointer for normal and link cursors; default diameter 7 px, adjustable from 4 to 18 px. Text and resize cursors stay intact.
-- System tray cat icon: double-click to open the panel, right-click for settings and exit.
-- Close (X), minimize, or Hide keep Pepo in the tray; **Exit** closes it and restores the Windows cursor.
-- Start with Windows is opt-in and off by default; if enabled, Pepo opens in the tray on login.
-- Optional game/fullscreen pause (enabled by default): hides Pepo, restores the standard cursor and stops raw mouse input while a recognized game or fullscreen window is foreground. It resumes when you return to the desktop. Toggle in the panel or tray; the preference is saved locally.
-- Modo juego opcional, activado por defecto: podes desactivarlo si queres jugar con Pepo visible.
-- Instalación por usuario, sin administrador; cierre y desinstalación desde Configuración > Aplicaciones instaladas.
+- Elegí un pelaje o dejá que cambie con cada clic. El tamaño se ajusta entre 48 y 145 px.
+- Mové o redimensioná una ventana para verlo colgarse o empujar con las patas. También puede descansar en la barra de tareas.
+- Probá **Modo juego · Perseguir el ovillo** o elegí **Levantar** en la bandeja para trasladarlo. El siguiente clic lo suelta. Los clics siguen llegando a la aplicación de abajo.
+- Al detectar el puntero de texto, Pepo gira, acecha y salta debajo de la línea. Cerca del borde inferior busca espacio lateral. Se guía por el puntero y el monitor, así que la ubicación puede variar según el editor.
+- La **pausa automática en juegos y pantalla completa** viene activada. Oculta a Pepo, interrumpe la entrada de mouse de la mascota y restaura el cursor temporal. Al volver al escritorio se reanuda.
+- El punto rojo opcional reemplaza temporalmente los cursores normal y de enlace. Se ajusta entre 4 y 18 px.
 
-## Privacy & safety · Privacidad y seguridad
+![Giros, acecho y saltos de Pepo en fondos claros y oscuros](assets/gestos.png)
 
-Pepo runs offline: no accounts, telemetry, network calls, keyboard hooks, or stored activity. It queries pointer position and registers Raw Input only for mouse button events, without suppressing or injecting them. No system service or scheduled task is installed. Optional game mode classifies only the foreground process/window locally; qualifying window titles are used only for Minecraft detection in Java or its Windows host. No activity is recorded or transmitted. The optional red pointer temporarily replaces normal/link cursor images without writing the saved cursor scheme. Pausing, disabling the red point or exiting restores the Windows cursor scheme. A watchdog process checks the exact parent process and restores the scheme if it exits unexpectedly. If needed, close Pepo and run `AionPepo.exe --restore-cursor` from the installation folder.
+## Bandeja e inicio con Windows
 
-This is unsigned hobby software, not a security-certified product. Hardware, screen scaling and Windows configurations vary. The self-test exercises motion, color transitions, cursor loading without changing it, tray icon rendering, taskbar detection, perch, swat transitions and cursor-targeted reach limits, small cursor loading, game/fullscreen classification and an isolated temporary shortcut. The interactive Windows overlay and installer have been tested on one Windows 11 PC; do not assume every configuration is validated.
+La X oculta el panel. Hacé doble clic en el icono de la bandeja para recuperarlo o clic derecho para acceder a las opciones. **Salir de Pepo** cierra la aplicación.
 
-## Build from source · Compilación
+Podés marcar o desmarcar **Iniciar con Windows** desde el panel y la bandeja. El inicio está desactivado en una instalación nueva. Al activarlo, Pepo se abre en la bandeja al iniciar sesión. Si elegiste una copia portable, mantenela en su carpeta. Para cambiar de copia, desmarcá el inicio, elegí el destino y volvé a marcarlo. El instalador conserva los accesos de inicio existentes.
 
-From a fresh checkout on Windows with .NET Framework and PowerShell:
+Para desinstalar, usá **Configuración → Aplicaciones → Aion Pepo**. El desinstalador quita el acceso de inicio que corresponde a la copia instalada.
+
+## Windows download and setup
+
+[Download the Windows ZIP](https://github.com/slipktuary/aion-pepo/releases/latest), extract it into a new folder and run **AionPepo-Setup.exe**. Choose **Actualizar** to update an existing installation in place. Run **AionPepo.exe** for portable use. Double-click the tray icon to reopen the panel. **Iniciar con Windows** toggles startup at login. **Salir de Pepo** exits. Uninstall from Windows Settings. The binaries are unsigned. Keep Windows protections enabled.
+
+## Privacy and cursor recovery
+
+Pepo runs offline without accounts or telemetry. It uses pointer position, mouse buttons, cursor shape and window geometry. Game detection checks the foreground process and window locally, including titles for selected Minecraft hosts. It does not record keystrokes, read chats, take screenshots or inject input.
+
+Disabling the red pointer, pausing or exiting restores the saved Windows cursor scheme. A separate helper watches the parent process for unexpected exits. If needed, close Pepo and run `AionPepo.exe --restore-cursor` from its folder.
+
+## Build and test
+
+Run the following command in PowerShell on Windows with .NET Framework installed.
 
 ```powershell
 .\build.ps1
 ```
 
-The build uses the Windows .NET Framework C# compiler, with no external packages or downloads. It generates the original cursor and icon, executes the non-interactive self-test, embeds the application into the installer, verifies the embedded hashes, and writes a ZIP and SHA-256 checksums under `dist/`. It does **not** install or start the desktop pet.
+The script uses the Windows C# compiler, runs the motion, rendering and temporary shortcut tests, verifies the embedded executable and creates a ZIP with SHA-256 checksums under `dist`. It runs without package downloads or installation.
 
-- `src/App/Program.cs`: app, animation, tray, cursor handling, startup preference, self-tests.
-- `src/Installer/Setup.cs`: installer template; the build fills the payload hashes.
-- `assets/pepo-preview.png`: original vector-rendered preview.
+- `src/App` contains the vector renderer, motion and behavior, window contact, tray, cursor and startup controls.
+- `src/Installer` contains version detection, the confirmation dialog, file and registry rollback, and isolated installer tests.
+- From a new, empty test folder, run the built installer with `--self-test` for a temporary per-user installation test, or `--detect` for a read-only check. Detection codes are 10 for install, 11 for update, 12 for repair and 1 for an error.
+- The app accepts `--check-panel` for control tests and `--smoke .` for a short overlay test with its own window. Close other copies first. Actual games, monitor layouts, cursor themes and chat clients may behave differently.
 
-## Uninstall · Desinstalar
-
-Choose **Salir de Pepo** in the tray first. Then remove Aion Pepo via Windows Settings > Installed apps. Its own Start Menu shortcut, optional startup shortcut and installation registration are removed. The installer does not touch unrelated files or applications.
-
-Made for a bit of everyday joy. 🐾
-
-## License / Licencia
-
-[MIT](LICENSE). Free to use, modify and share subject to its terms.
-
+[MIT License](LICENSE).

@@ -10,61 +10,30 @@ using System.Threading;
 
 namespace AionPepo
 {
-  enum Pose { Idle, Walk, Pounce, Sleep, Swat }
-  sealed class Motion
+  enum CursorKind { Hidden, Text, Other, Resize }
+  sealed class TextCursorLatch
   {
-    public double X,Y,Phase,Still,Jump,Swat,Cooldown; public bool Perched; public bool Right=true,Started=false; public Pose Pose; public int PaletteIndex;
-    public void Click(int count){if(count>0){PaletteIndex=(PaletteIndex+count)%Art.PaletteCount;if(Perched){Swat=.34;Cooldown=.7;Jump=0;}else Jump=.42;Still=0;}}
-    public double Tilt,Speed,LastMX,LastMY; public double Gap=40;
-    public void Tick(double mx,double my,double dt,double perchY=Double.NaN)
-    {
-      dt=Math.Max(.001,Math.Min(dt,.10));
-      if(!Started){X=mx-Gap;Y=my+8;LastMX=mx;LastMY=my;Started=true;}
-      double mouseMotion=Math.Sqrt((mx-LastMX)*(mx-LastMX)+(my-LastMY)*(my-LastMY));LastMX=mx;LastMY=my;
-      double dx=mx-X,dy=my-Y,dist=Math.Sqrt(dx*dx+dy*dy);
-      Cooldown=Math.Max(0,Cooldown-dt);Swat=Math.Max(0,Swat-dt);
-      if(!Double.IsNaN(perchY)){
-        Perched=true;
-        if(Jump>0){Jump=0;Swat=.34;Cooldown=.7;}
-        if(Math.Abs(dx)>6)Right=dx>0;
-        double goal=mx-(Right?1:-1)*Gap*.54;
-        double step=(goal-X)*(1-Math.Exp(-26*dt)); double limit=3500*dt;
-        if(Math.Abs(goal-X)<.75)step=0;
-        step=Math.Max(-limit,Math.Min(limit,step));X+=step;
-        // Land on the shelf with feet on the visible bar edge and never sink below it.
-        Y=Math.Min(perchY,Y+(perchY-Y)*(1-Math.Exp(-27*dt)));
-        if(Math.Abs(Y-perchY)<.8)Y=perchY;
-        Speed=Math.Abs(step)/dt;Tilt*=Math.Exp(-22*dt);
-        if(mouseMotion>.65||Speed>9){Still=0;Phase+=dt*Math.Min(32,6+Speed*.064);}
-        else{Still+=dt;Phase+=dt*2;}
-        // Paw animation only, never injects a mouse click.
-        double shoulderX=X+(Right?1:-1)*Gap*.30,shoulderY=Y+Gap*.20;
-        double aimDistance=Math.Sqrt((mx-shoulderX)*(mx-shoulderX)+(my-shoulderY)*(my-shoulderY));
-        if(Cooldown<=0&&Still<1.5&&aimDistance<Gap*1.15&&Math.Abs(Y-perchY)<3){
-          Swat=.34;Cooldown=.72;
-        }
-        Pose=Swat>0?Pose.Swat:Speed>9?Pose.Walk:Still>4?Pose.Sleep:Pose.Idle;
-        return;
-      }
-      Perched=false;Swat=0;
-      if(dist>0.01){
-        // Radial chase from ANY direction, with a small orbit gap around the exact cursor hotspot.
-        double step=(dist-Gap)*(1-Math.Exp(-22*dt));
-        double limit=3600*dt;step=Math.Max(-limit,Math.Min(limit,step));
-        if(Math.Abs(dist-Gap)<.65)step=0;
-        X+=dx/dist*step;Y+=dy/dist*step;
-        Speed=Math.Abs(step)/dt;
-        if((Speed>12||mouseMotion>1)&&Math.Abs(dx)>4)Right=dx>0;
-        double target=(Speed>15||mouseMotion>1)?Math.Max(-26,Math.Min(26,Math.Atan2(dy,Math.Abs(dx))*180/Math.PI*(Right?1:-1))):0;
-        Tilt+=(target-Tilt)*(1-Math.Exp(-15*dt));
-      } else {X=mx-Gap;Y=my;Speed=0;}
-      if(mouseMotion>.65||Speed>7){Still=0;Phase+=dt*Math.Min(32,6+Speed*.065);}
-      else {Still+=dt;Phase+=dt*2;}
-      Jump=Math.Max(0,Jump-dt);
-      Pose=Jump>0?Pose.Pounce:Speed>7?Pose.Walk:Still>4?Pose.Sleep:Pose.Idle;
+    bool active; double anchorX,anchorY,otherTime;
+    public bool Update(CursorKind kind,double x,double y,double dt){
+      dt=Math.Max(0,Math.Min(.10,dt));
+      if(kind==CursorKind.Text){active=true;anchorX=x;anchorY=y;otherTime=0;return true;}
+      if(!active)return false;
+      // Windows and editors hide or briefly replace the I-beam during typing.
+      // No keyboard input is necessary: keep the same animation until the
+      // visible pointer has actually moved to a non-text surface.
+      if(kind==CursorKind.Hidden){otherTime=0;return true;}
+      double dx=x-anchorX,dy=y-anchorY;
+      if(dx*dx+dy*dy<=4){otherTime=0;return true;}
+      otherTime+=dt;
+      if(otherTime>=.09){active=false;otherTime=0;}
+      return active;
     }
+    public void Reset(){active=false;otherTime=0;}
   }
-
+  static class TextGeometry
+  {
+    public const int Clearance=8;
+  }
   static class TaskbarGeometry
   {
     // Work area excludes reserved taskbar: detect an actually reserved lower edge.
@@ -76,22 +45,10 @@ namespace AionPepo
       return work.Bottom-size*.25;
     }
   }
-  static class SwatAim
-  {
-    public static PointF Tip(PointF shoulder,PointF target,double remaining){
-      double dx=target.X-shoulder.X,dy=target.Y-shoulder.Y,d=Math.Sqrt(dx*dx+dy*dy);
-      if(d>36){dx*=36/d;dy*=36/d;}
-      // Quick attack, short contact at target, then gentle retraction.
-      double t=Math.Max(0,Math.Min(1,1-remaining/.34));
-      double extend=t<.32?t/.32:t<.55?1:(1-t)/.45;
-      extend=extend*extend*(3-2*extend);
-      return new PointF(shoulder.X+(float)(7+(dx-7)*extend),shoulder.Y+(float)(9+(dy-9)*extend));
-    }
-  }
-  static class Art
+  static partial class Art
   {
     static Color Ink=Color.FromArgb(55,39,52),Pink=Color.FromArgb(240,122,132);
-    public static readonly string[] PaletteNames={"Pepo","Lavanda","Laguna","Menta","Frutilla","Noche","Sol","Perla"};
+    public static readonly string[] PaletteNames={"Pepo","Lavanda","Laguna","Menta","Frutilla","Noche","Sol","Perla","Crema"};
     static readonly int[,] Palettes={
       {0xf29842,0xb4572f,0xffe4b1,0x72dd9b},
       {0xa98bf5,0x634ab5,0xe7dbff,0xb4f8be},
@@ -100,7 +57,8 @@ namespace AionPepo
       {0xee779b,0xac376c,0xffdae6,0x91ecd3},
       {0x696f99,0x3a3f62,0xcdd7eb,0xffdb79},
       {0xfbcb5a,0xc38020,0xfff2c0,0x7ce5c1},
-      {0xe0e1eb,0x999ebb,0xfffaf4,0x74b8f7}
+      {0xe0e1eb,0x999ebb,0xfffaf4,0x74b8f7},
+      {0xffe4c4,0xd09c7d,0xfff2dc,0x78c8a0}
     };
     public static int PaletteCount{get{return PaletteNames.Length;}}
     static Color Shade(int palette,int slot){return Color.FromArgb(unchecked((int)0xff000000)|Palettes[palette,slot]);}
@@ -116,112 +74,6 @@ namespace AionPepo
       using(var b=new SolidBrush(c))g.FillPolygon(b,points);
       using(var p=new Pen(Ink,1.6f)){p.LineJoin=LineJoin.Round;g.DrawPolygon(p,points);}
     }
-    public static Bitmap Frame(Pose pose,double phase,bool right,double jump,int size,int palette=0,double tilt=0,int padding=0,double aimX=Double.NaN,double aimY=Double.NaN)
-    {
-      palette=((palette%PaletteCount)+PaletteCount)%PaletteCount;
-      Color Orange=Shade(palette,0),Dark=Shade(palette,1),Cream=Shade(palette,2),Green=Shade(palette,3);
-      var image=new Bitmap(size+padding*2,size+padding*2,PixelFormat.Format32bppPArgb);
-      using(Graphics g=Graphics.FromImage(image)){
-        g.Clear(Color.Transparent);g.SmoothingMode=SmoothingMode.AntiAlias;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
-        g.TranslateTransform(padding,padding);g.ScaleTransform(size/120f,size/120f);g.TranslateTransform(10,10);
-        if(!right){g.TranslateTransform(100,0);g.ScaleTransform(-1,1);}
-        float lift=pose==Pose.Pounce?(float)(16*Math.Sin(Math.PI*Math.Min(1,jump/.42))):pose==Pose.Walk?(float)Math.Abs(Math.Sin(phase))*3:0;
-        Oval(g,Color.FromArgb(42,0,0,0),20,75,65,10,false);
-        g.TranslateTransform(0,-lift);
-        g.TranslateTransform(50,52);g.RotateTransform((float)(right?tilt:-tilt));g.TranslateTransform(-50,-52);
-        // Lean from the rear paws, keeping the hind foot on the shelf as the front paw reaches.
-        if(pose==Pose.Swat&&!Double.IsNaN(aimX)&&!Double.IsNaN(aimY)){
-          var desired=new[]{P((float)aimX,(float)aimY)};
-          using(var inv=g.Transform){inv.Invert();inv.TransformPoints(desired);}
-          double dx=desired[0].X-67,dy=desired[0].Y-61;
-          double angle=Math.Max(-25,Math.Min(25,Math.Atan2(dy,Math.Max(6,Math.Abs(dx)))*180/Math.PI));
-          if(dx<0)angle*=.45;
-          double t=Math.Max(0,Math.Min(1,1-jump/.34));
-          double e=t<.32?t/.32:t<.55?1:(1-t)/.45;e=e*e*(3-2*e);
-          g.TranslateTransform(35,78);g.RotateTransform((float)(angle*e));g.TranslateTransform(-35,-78);
-        }
-        bool sleeping=pose==Pose.Sleep;
-        float sway=sleeping?0:(float)Math.Sin(phase*.7)*4;
-        using(var tail=new GraphicsPath()){
-          tail.AddBezier(P(30,56),P(6,65+sway),P(9,31-sway),P(23,35-sway));
-          using(var p=new Pen(Ink,9)){p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;g.DrawPath(p,tail);}
-          using(var p=new Pen(Orange,6.3f)){p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;g.DrawPath(p,tail);}
-        }
-        if(sleeping){
-          Oval(g,Orange,25,49,51,27);
-          Oval(g,Cream,34,54,34,18,false);
-          Oval(g,Orange,54,49,29,24);
-          Poly(g,Orange,P(58,54),P(57,40),P(68,49));
-          Poly(g,Orange,P(73,50),P(81,41),P(83,55));
-          Stroke(g,Ink,1.9f,P(66,58),P(71,60),P(75,58));
-          Oval(g,Pink,77,61,4,3,false);
-          using(var f=new Font("Segoe UI",8,FontStyle.Bold))using(var b=new SolidBrush(Color.FromArgb(245,185,197)))
-          {g.DrawString("z",f,b,80,21);g.DrawString("Z",f,b,86,9);}
-        }else{
-          float step=pose==Pose.Walk?(float)Math.Sin(phase)*5:0;
-          Oval(g,Dark,32+step,66,13,12);
-          Oval(g,Dark,57-step,66,13,12);
-          Oval(g,Orange,23,41,50,33);
-          Oval(g,Cream,48,51,21,23,false);
-          Stroke(g,Dark,3.0f,P(35,45),P(38,52),P(38,55));
-          Stroke(g,Dark,3.0f,P(44,43),P(46,49),P(46,54));
-          Oval(g,Orange,28-step,65,14,14);
-          Oval(g,Cream,29-step,73,13,7);
-          Oval(g,Orange,60+step,64,13,14);
-          Oval(g,Cream,60+step,72,13,7);
-          Poly(g,Orange,P(54,34),P(52,15),P(66,26));
-          Poly(g,Orange,P(76,26),P(88,15),P(89,36));
-          Poly(g,Pink,P(55,21),P(57,31),P(63,28));
-          Poly(g,Pink,P(84,21),P(78,29),P(86,31));
-          Oval(g,Orange,51,25,40,32);
-          Oval(g,Cream,66,42,23,12,false);
-          Stroke(g,Dark,2.2f,P(65,28),P(68,33));
-          Stroke(g,Dark,2.2f,P(73,27),P(74,32));
-          Stroke(g,Dark,2.2f,P(80,28),P(79,33));
-          Oval(g,Ink,62,36,6.9f,8.4f,false);
-          Oval(g,Green,63.2f,37.2f,4.2f,5.7f,false);
-          Oval(g,Color.White,63.8f,37.4f,1.5f,2,false);
-          Oval(g,Ink,80,36,6,8,false);
-          Oval(g,Green,81,37,3.8f,5.5f,false);
-          Oval(g,Color.White,81.5f,37.2f,1.4f,1.8f,false);
-          Oval(g,Pink,80,45,5.5f,4,false);
-          Stroke(g,Ink,1.4f,P(82,49),P(80,51),P(77,50));
-          Stroke(g,Ink,1.2f,P(58,48),P(51,46));
-          Stroke(g,Ink,1.2f,P(58,51),P(50,52));
-          if(pose==Pose.Swat){
-            PointF shoulder=P(67,61),target=P(90,92);
-            if(!Double.IsNaN(aimX)&&!Double.IsNaN(aimY)){
-              var points=new[]{P((float)aimX,(float)aimY)};
-              using(var inverse=g.Transform){inverse.Invert();inverse.TransformPoints(points);}
-              target=points[0];
-            }
-            PointF tip=SwatAim.Tip(shoulder,target,jump);
-            float vx=tip.X-shoulder.X,vy=tip.Y-shoulder.Y;
-            float length=(float)Math.Max(1,Math.Sqrt(vx*vx+vy*vy)),nx=-vy/length,ny=vx/length;
-            float bend=Math.Min(6,length*.16f);
-            PointF c1=P(shoulder.X+vx*.30f+nx*bend,shoulder.Y+vy*.30f+ny*bend);
-            PointF c2=P(shoulder.X+vx*.72f+nx*bend*.55f,shoulder.Y+vy*.72f+ny*bend*.55f);
-            using(var arm=new GraphicsPath()){
-              arm.AddBezier(shoulder,c1,c2,tip);
-              using(var outline=new Pen(Ink,11)){outline.StartCap=LineCap.Round;outline.EndCap=LineCap.Round;g.DrawPath(outline,arm);}
-              using(var fur=new Pen(Orange,7.3f)){fur.StartCap=LineCap.Round;fur.EndCap=LineCap.Round;g.DrawPath(fur,arm);}
-            }
-            Oval(g,Cream,tip.X-5.7f,tip.Y-5.1f,11.4f,10.2f);
-            if(length>17){
-              // Small motion marks around the actual moving paw, not a fixed target.
-              Stroke(g,Color.FromArgb(200,255,218,160),1.5f,P(tip.X-vx/length*7+nx*8,tip.Y-vy/length*7+ny*8),P(tip.X+nx*9,tip.Y+ny*9));
-              Stroke(g,Color.FromArgb(160,255,218,160),1.3f,P(tip.X-vx/length*9-nx*8,tip.Y-vy/length*9-ny*8),P(tip.X-nx*9,tip.Y-ny*9));
-            }
-          }
-          if(pose==Pose.Pounce){
-            Oval(g,Orange,76,58,14,12);Oval(g,Cream,83,59,12,10);
-            Stroke(g,Color.FromArgb(255,221,115),2.5f,P(89,13),P(94,8));
-            Stroke(g,Color.FromArgb(255,221,115),2.5f,P(91,28),P(98,27));
-          }
-        }
-      }
-      return image;
-    }
   }
   static class Native
   {
@@ -229,6 +81,18 @@ namespace AionPepo
     [StructLayout(LayoutKind.Sequential)]public struct Sz{public int X,Y;public Sz(int x,int y){X=x;Y=y;}}
     [StructLayout(LayoutKind.Sequential,Pack=1)]public struct Blend{public byte Op,Flags,Alpha,Format;}
     [DllImport("user32.dll")]public static extern bool GetCursorPos(out Pt p);
+    [StructLayout(LayoutKind.Sequential)]public struct CursorInfo{public int Size,Flags;public IntPtr Handle;public Pt Position;}
+    [DllImport("user32.dll")]public static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll",EntryPoint="LoadCursorW")]public static extern IntPtr LoadCursor(IntPtr module,IntPtr resource);
+    public static CursorKind ReadCursor(){
+      var info=new CursorInfo{Size=Marshal.SizeOf(typeof(CursorInfo))};
+      if(!GetCursorInfo(ref info)||(info.Flags&1)==0||info.Handle==IntPtr.Zero)return CursorKind.Hidden;
+      if(MatchesText(info.Handle,LoadCursor(IntPtr.Zero,new IntPtr(32513))))return CursorKind.Text;
+      for(int id=32642;id<=32645;id++)
+        if(info.Handle==LoadCursor(IntPtr.Zero,new IntPtr(id)))return CursorKind.Resize;
+      return CursorKind.Other;
+    }
+    public static bool MatchesText(IntPtr current,IntPtr text){return current!=IntPtr.Zero&&current==text;}
     [StructLayout(LayoutKind.Sequential)]public struct RawDevice{public ushort UsagePage,Usage;public uint Flags;public IntPtr Target;}
     [StructLayout(LayoutKind.Sequential)]public struct RawHeader{public uint Type,Size;public IntPtr Device,WParam;}
     [DllImport("user32.dll",SetLastError=true)]public static extern bool RegisterRawInputDevices(RawDevice[] devices,uint count,uint size);
@@ -249,8 +113,13 @@ namespace AionPepo
   }
   sealed class Overlay : Form
   {
-    readonly Motion motion=new Motion(); readonly Stopwatch clock=Stopwatch.StartNew(); double lastFrame; readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer(); bool suspended=false,registered=false;
-    public int PetSize=84; public bool TaskbarMode=true; public Action<string> Failed; public Action<string> PaletteChanged;
+    public readonly Brain brain=new Brain(); readonly Context context=new Context(); readonly Motion motion=new Motion(); readonly TextCursorLatch textLatch=new TextCursorLatch(); readonly Stopwatch clock=Stopwatch.StartNew(); double lastFrame; readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer(); bool suspended=false,registered=false;
+    public void SetCoat(int index){
+      motion.FixedCoat=index>=0;
+      if(index>=0)motion.PaletteIndex=index;
+      if(PaletteChanged!=null)PaletteChanged(Art.PaletteNames[motion.PaletteIndex]);
+    }
+    public int Frames; public int PetSize=84; public bool TaskbarMode=true; public Action<string> Failed; public Action<string> PaletteChanged;
     protected override bool ShowWithoutActivation{get{return true;}}
     protected override CreateParams CreateParams
     {get{var cp=base.CreateParams;cp.ExStyle|=0x80000|0x20|0x80|0x08000000;return cp;}}
@@ -271,7 +140,7 @@ namespace AionPepo
       registered=false;
     }
     protected override void OnShown(EventArgs e){base.OnShown(e);if(!registered&&RegisterMouse())timer.Start();}
-    public void Pause(bool value){suspended=value;if(value){timer.Stop();UnregisterMouse();Hide();}else{Show();if(registered||RegisterMouse())timer.Start();}}
+    public void Pause(bool value){suspended=value;if(value){brain.Carry=false;textLatch.Reset();context.Reset();lastFrame=0;timer.Stop();UnregisterMouse();Hide();}else{Show();if(registered||RegisterMouse())timer.Start();}}
     protected override void OnFormClosed(FormClosedEventArgs e){timer.Stop();UnregisterMouse();timer.Dispose();base.OnFormClosed(e);}
     protected override void WndProc(ref Message m){
       if(m.Msg==0x84){m.Result=new IntPtr(-1);return;}
@@ -285,7 +154,7 @@ namespace AionPepo
             if(read>=header+8&&read!=uint.MaxValue&&Marshal.ReadInt32(data,0)==0){
               ushort flags=(ushort)Marshal.ReadInt16(data,(int)header+4);
               int clicks=((flags&1)!=0?1:0)+((flags&4)!=0?1:0);
-              if(clicks>0){motion.Click(clicks);if(PaletteChanged!=null)PaletteChanged(Art.PaletteNames[motion.PaletteIndex]);}
+              if(clicks>0){brain.Carry=false;motion.Click(clicks);if(PaletteChanged!=null)PaletteChanged(Art.PaletteNames[motion.PaletteIndex]);}
             }
           }finally{Marshal.FreeHGlobal(data);}
         }
@@ -297,22 +166,41 @@ namespace AionPepo
       try{
         Native.Pt mouse;if(!Native.GetCursorPos(out mouse))return;
         // Raw mouse button edges arrive independently; only position is polled here.
-        double now=clock.Elapsed.TotalSeconds;double dt=lastFrame==0?.016:now-lastFrame;lastFrame=now;motion.Gap=PetSize*.47; Screen monitor=Screen.FromPoint(new Point(mouse.X,mouse.Y));
-        double perch=TaskbarMode?TaskbarGeometry.Perch(monitor.Bounds,monitor.WorkingArea,mouse.Y,PetSize,motion.Perched):Double.NaN;
-        motion.Tick(mouse.X,mouse.Y,dt,perch);
+        double now=clock.Elapsed.TotalSeconds;double dt=lastFrame==0?.016:now-lastFrame;lastFrame=now;motion.Size=PetSize;dt=Math.Max(.001,Math.Min(.1,dt)); Screen monitor=Screen.FromPoint(new Point(mouse.X,mouse.Y));
+        CursorKind shape=Native.ReadCursor();
+        Point pointer=new Point(mouse.X,mouse.Y);
+        context.Pet=new PointF((float)motion.X,(float)motion.Y);
+        Mode gesture=context.Read(pointer,PetSize,monitor.Bounds,shape==CursorKind.Resize);
+        if(Motion.IsHolding(gesture)||shape==CursorKind.Resize)textLatch.Reset();
+        bool textMode=!Motion.IsHolding(gesture)&&textLatch.Update(shape,mouse.X,mouse.Y,dt);
+        double perch=TaskbarMode&&!textMode?TaskbarGeometry.Perch(monitor.Bounds,monitor.WorkingArea,mouse.Y,PetSize,motion.State==Mode.Shelf):Double.NaN;
+
+        double mx=mouse.X,my=mouse.Y;
+        Mode mode=brain.Choose(textMode,gesture,perch,monitor.WorkingArea,motion,dt,ref mx,ref my);
+
+        motion.Area=textMode||mode==Mode.Yarn||mode==Mode.Search?monitor.WorkingArea:monitor.Bounds;
+        motion.Advance(mx,my,dt,mode,perch,context.Current);
+        int period=!motion.Rig.Active&&motion.Idle>2.7&&motion.Reach<=0?(motion.Rig.Sleep>.95?65:40):15;
+        if(timer.Interval!=period)timer.Interval=period;
         int n=PetSize; Rectangle bounds=SystemInformation.VirtualScreen;
         int x=Math.Max(bounds.Left,Math.Min(bounds.Right-n,(int)motion.X-n/2));
         int y=Math.Max(bounds.Top,Math.Min(bounds.Bottom-n,(int)motion.Y-n/2));
-        // Expand only the transparent render surface while swatting; the body retains its anchor.
-        int pad=motion.Pose==Pose.Swat?n:0;
-        int drawX=x-pad,drawY=y-pad,canvas=n+pad*2;
-        using(var bmp=Art.Frame(motion.Pose,motion.Phase,motion.Right,motion.Pose==Pose.Swat?motion.Swat:motion.Jump,n,motion.PaletteIndex,motion.Tilt,pad,mouse.X-drawX,mouse.Y-drawY)){
+        if(motion.Anchor.Target.Valid||textMode||mode==Mode.Shelf){
+          x=(int)Math.Round(motion.X-n*.5);y=(int)Math.Round(motion.Y-n*.5);
+        }
+        int pad=textMode?0:n/8;
+        Rectangle region=Art.PlayBounds(motion,brain,n,pad);
+        int drawX=x-pad+region.X,drawY=y-pad+region.Y;
+        using(var bmp=Art.Surface(motion,n,pad,brain,region)){
+
           IntPtr screen=IntPtr.Zero, mem=IntPtr.Zero, hb=IntPtr.Zero, old=IntPtr.Zero;
           try{
             screen=Native.GetDC(IntPtr.Zero);mem=Native.CreateCompatibleDC(screen);hb=bmp.GetHbitmap(Color.FromArgb(0));old=Native.SelectObject(mem,hb);
-            var dst=new Native.Pt(drawX,drawY);var origin=new Native.Pt(0,0);var sz=new Native.Sz(canvas,canvas);
+            var dst=new Native.Pt(drawX,drawY);var origin=new Native.Pt(0,0);var sz=new Native.Sz(bmp.Width,bmp.Height);
+
             var blend=new Native.Blend{Op=0,Flags=0,Alpha=255,Format=1};
             if(!Native.UpdateLayeredWindow(Handle,screen,ref dst,ref sz,mem,ref origin,0,ref blend,2))throw new InvalidOperationException("UpdateLayeredWindow: "+Marshal.GetLastWin32Error());
+            Frames++;
           }finally{
             if(mem!=IntPtr.Zero&&old!=IntPtr.Zero)Native.SelectObject(mem,old);
             if(hb!=IntPtr.Zero)Native.DeleteObject(hb);if(mem!=IntPtr.Zero)Native.DeleteDC(mem);if(screen!=IntPtr.Zero)Native.ReleaseDC(IntPtr.Zero,screen);
@@ -385,36 +273,6 @@ namespace AionPepo
     public void Disable(){if(armed!=null&&armed.WaitOne(0)){if(Restore())armed.Reset();}Active=false;}
     public void Dispose(){Disable();if(armed!=null)armed.Dispose();if(ready!=null)ready.Dispose();if(watcher!=null)watcher.Dispose();}
   }
-  // Opt-in shortcut in the current user's Startup folder only.
-  static class StartupPreference
-  {
-    public static string InstalledApp{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","AionPepo","AionPepo.exe");}}
-    public static string Link{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"Aion Pepo.lnk");}}
-    public static bool CanSet{get{return String.Equals(Application.ExecutablePath,InstalledApp,StringComparison.OrdinalIgnoreCase)&&File.Exists(InstalledApp);}}
-    static dynamic Shortcut(string path){dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));return shell.CreateShortcut(path);}
-    static bool Owned(string path,string target){
-      if(!File.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return false;
-      dynamic l=Shortcut(path);return String.Equals((string)l.TargetPath,target,StringComparison.OrdinalIgnoreCase)&&String.Equals((string)l.Arguments,"--startup",StringComparison.Ordinal);
-    }
-    static void Create(string path,string target){
-      if(File.Exists(path)&&!Owned(path,target))throw new InvalidOperationException("Ya existe otro acceso directo con ese nombre.");
-      dynamic l=Shortcut(path);l.TargetPath=target;l.Arguments="--startup";l.WorkingDirectory=Path.GetDirectoryName(target);l.Description="Aion Pepo - Inicio de Windows";l.Save();
-      if(!Owned(path,target))throw new InvalidOperationException("No se pudo verificar el acceso directo.");
-    }
-    public static bool Enabled(){return Owned(Link,InstalledApp);}
-    public static void Set(bool on){
-      if(!CanSet)throw new InvalidOperationException("Abri la version instalada desde Inicio.");
-      if(on){string dir=Path.GetDirectoryName(Link);if(!Directory.Exists(dir)||(File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("Carpeta Inicio no disponible.");Create(Link,InstalledApp);}
-      else if(Owned(Link,InstalledApp))File.Delete(Link);
-      if(Enabled()!=on)throw new InvalidOperationException("No se pudo confirmar el cambio.");
-    }
-    // Uses a disposable local test shortcut, never the Startup folder.
-    public static bool SelfTest(string directory){
-      string path=Path.Combine(directory,"PepoStartupTest-"+Guid.NewGuid().ToString("N")+".lnk");
-      try{Create(path,Application.ExecutablePath);return Owned(path,Application.ExecutablePath);}
-      finally{if(Owned(path,Application.ExecutablePath))File.Delete(path);}
-    }
-  }
   static class TrayArt
   {
     public static Icon Create(){
@@ -444,11 +302,11 @@ namespace AionPepo
   // Local foreground classification only; nothing is recorded or sent.
   static class GameMode
   {
-    [StructLayout(LayoutKind.Sequential)]struct Rect{public int Left,Top,Right,Bottom;}
+
     [DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
     [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr hwnd);
-    [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr hwnd,out Rect rect);
+
     [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetWindowText(IntPtr hwnd,System.Text.StringBuilder text,int count);
     static readonly int OwnPid=Process.GetCurrentProcess().Id;
     static string PreferencePath{get{return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,".pepo-game-mode");}}
@@ -460,10 +318,27 @@ namespace AionPepo
       if(File.Exists(PreferencePath)&&(File.GetAttributes(PreferencePath)&FileAttributes.ReparsePoint)!=0)throw new IOException("Preferencia es un enlace; no se modifica.");
       File.WriteAllText(PreferencePath,enabled?"on":"off");
     }
+    static readonly string[] Games={
+        "robloxplayerbeta","windows10universal","wow","wowclassic","wowclassic_t","cs2","csgo","eldenring","gta5","gta5_enhanced",
+        "rdr2","dota2","league of legends","valorant","overwatch","destiny2","rocketleague","r5apex","r5apex_dx12",
+        "rainbowsix","rainbowsix_vulkan","helldivers2","cyberpunk2077","witcher3","bg3","bg3_dx11","terraria",
+        "stardew valley","hollow_knight","silksong","rimworldwin64","factorio","eurotrucks2","rustclient","among us",
+        "genshinimpact","starrail","zenlesszonezero","pathofexile","pathofexile_x64","pathofexile2","diablo iv",
+        "arma3_x64","warframe.x64","theforest","valheim","darksoulsiii","sekiro","forzahorizon5","fc25","fc26","ts4_x64"
+    };
     public static bool KnownGame(string name,string title){
       name=(name??"").ToLowerInvariant();title=title??"";
-      if(name.StartsWith("minecraft",StringComparison.Ordinal)||name=="robloxplayerbeta"||name=="wow"||name=="wowclassic"||name=="wowclassic_t"||name=="fortniteclient-win64-shipping"||name=="cs2"||name=="eldenring"||name=="gta5"||name=="valorant-win64-shipping")return true;
+      if(Array.IndexOf(Games,name)>=0||name=="minecraft"||name=="minecraft.windows"||
+         name.EndsWith("-win64-shipping",StringComparison.Ordinal))return true;
       return (name=="javaw"||name=="java"||name=="applicationframehost")&&title.IndexOf("minecraft",StringComparison.OrdinalIgnoreCase)>=0;
+    }
+    [DllImport("shell32.dll")]static extern int SHQueryUserNotificationState(out int state);
+    [DllImport("user32.dll")]static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int Style(IntPtr h,int property);
+    public static bool ShouldPause(int shell,string process,string title,Rectangle visible,Rectangle screen,bool maximizedCaption){
+      if(shell==3||KnownGame(process,title))return true;
+      if(maximizedCaption||screen.Width<=0||screen.Height<=0)return false;
+      return IsFullscreen(visible,screen);
     }
     public static bool IsFullscreen(Rectangle window,Rectangle screen){
       const int tolerance=4;
@@ -471,15 +346,16 @@ namespace AionPepo
     }
     public static bool ForegroundIsGame(){
       try{
+        int shell;
+        if(SHQueryUserNotificationState(out shell)==0&&shell==3)return true;
         IntPtr hwnd=GetForegroundWindow();if(hwnd==IntPtr.Zero||!IsWindowVisible(hwnd))return false;
         uint pid;GetWindowThreadProcessId(hwnd,out pid);if(pid==0||pid==OwnPid)return false;
         string name="";try{using(var process=Process.GetProcessById((int)pid))name=process.ProcessName.ToLowerInvariant();}catch{}
         if(name=="explorer"||name=="startmenuexperiencehost"||name=="shellexperiencehost"||name=="searchhost"||name=="lockapp")return false;
         string title="";
         if(name=="javaw"||name=="java"||name=="applicationframehost"){var text=new System.Text.StringBuilder(256);GetWindowText(hwnd,text,text.Capacity);title=text.ToString();}
-        if(KnownGame(name,title))return true;
-        Rect rect;if(!GetWindowRect(hwnd,out rect))return false;
-        return IsFullscreen(Rectangle.FromLTRB(rect.Left,rect.Top,rect.Right,rect.Bottom),Screen.FromHandle(hwnd).Bounds);
+        bool ordinary=IsZoomed(hwnd)&&(Style(hwnd,-16)&0x00C00000)==0x00C00000;
+        return ShouldPause(0,name,title,Context.Frame(hwnd),Screen.FromHandle(hwnd).Bounds,ordinary);
       }catch{return false;}
     }
   }
@@ -487,62 +363,204 @@ namespace AionPepo
   sealed class ControlPanel : Form
   {
     Overlay overlay;bool paused=false,gamePaused=false,overlayRunning=false,overlayFailed=false,exitRequested=false,firstShown=false;readonly bool startupMode;
+    CheckBox playBox; ComboBox coatBox;
+    ToolStripMenuItem yarn,coats;
+    string coatName="Crema";
+    string ActiveStatus(){return coatName+(playBox.Checked?"  ·  Ovillo activado":"  ·  Modo local");}
     Label status;Button toggle;CheckBox point,startup,taskbar,game;CursorLease cursor=new CursorLease();
     NotifyIcon tray;Icon trayImage;ContextMenuStrip trayMenu;ToolStripMenuItem pauseMenu,pointMenu,startMenu,barMenu,gameMenu;
     System.Windows.Forms.Timer commands;EventWaitHandle showSignal,quitSignal;
-    public ControlPanel(bool startupMode){
+    readonly StartupPreference login;
+    StartTarget displayedStart;
+    ComboBox startChoice;Label startHint;bool syncingStart;
+    public ControlPanel(bool startupMode,StartupPreference preference=null){
+      login=preference??new StartupPreference();
       this.startupMode=startupMode;
-      Text="Aion Pepo / 0.4.2";Size=new Size(350,400);MinimumSize=Size;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
-      var title=new Label{Text="PEPO  /  MASCOTA DE ESCRITORIO",Font=new Font("Segoe UI",11,FontStyle.Bold),Left=16,Top=12,Width=310,Height=26};
-      status=new Label{Text="Modo local - sin red, sin teclado",Left=16,Top=44,Width=310,Height=32};
-      var sizeText=new Label{Text="Tamaño",Left=16,Top=83,Width=80};
-      var slider=new TrackBar{Minimum=48,Maximum=145,Value=84,TickFrequency=15,Left=90,Top=76,Width=225};
-      var dotLabel=new Label{Text="Punto rojo",Left=16,Top=125,Width=82};
-      var dotSlider=new TrackBar{Minimum=4,Maximum=18,Value=7,TickFrequency=2,Left=90,Top=118,Width=225};
-      point=new CheckBox{Text="Punto rojo (cursor temporal)",Checked=true,Left=16,Top=168,Width=305,Height=25};
-      startup=new CheckBox{Text="Iniciar con Windows",Left=16,Top=195,Width=305,Height=26,Enabled=StartupPreference.CanSet};
-      try{startup.Checked=StartupPreference.Enabled();}catch{startup.Enabled=false;}
-      taskbar=new CheckBox{Text="Jugar sobre barra de tareas",Checked=true,Left=16,Top=222,Width=305,Height=26};
-      game=new CheckBox{Text="Pausar en juegos / pantalla completa",Checked=GameMode.LoadPreference(),Left=16,Top=250,Width=310,Height=26}; toggle=new Button{Text="Pausar",Left=16,Top=293,Width=100,Height=34};
-      var hide=new Button{Text="Ocultar",Left=125,Top=293,Width=100,Height=34};
-      var quit=new Button{Text="Salir",Left=234,Top=293,Width=87,Height=34};
-      Controls.AddRange(new Control[]{title,status,sizeText,slider,dotLabel,dotSlider,point,startup,taskbar,game,toggle,hide,quit});
+      Text="Aion Pepo / 0.5.0";MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
+      AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
+      ClientSize=new Size(414,531);BackColor=Color.FromArgb(250,249,247);
+      ForeColor=Color.FromArgb(46,40,55);Font=new Font("Segoe UI",9.5f);
+      var title=new Label{Text="Pepo Chibi",Font=new Font("Segoe UI",15,FontStyle.Bold),Left=21,Top=13,Width=260,Height=34};
+      status=new Label{Left=23,Top=48,Width=291,Height=33,ForeColor=Color.FromArgb(90,82,104)};
+      var badge=new PictureBox{Left=324,Top=1,Width=82,Height=80,SizeMode=PictureBoxSizeMode.Zoom};
+      var mascot=new Motion(3);
+      for(int j=0;j<110;j++)mascot.Tick(640,360,1.0/60,Mode.Follow,0,Point.Empty);
+      badge.Image=Art.Draw(mascot,108,0,new Brain());
+      badge.Disposed+=delegate{if(badge.Image!=null)badge.Image.Dispose();};
+      playBox=new CheckBox{Text="  Modo juego   ·   Perseguir el ovillo",Left=22,Top=85,Width=370,Height=44,
+        Font=new Font("Segoe UI",10,FontStyle.Bold),Padding=new Padding(11,0,0,0),BackColor=Color.FromArgb(249,228,208)};
+      var coatText=new Label{Text="Pelaje",Left=23,Top=148,Width=78,Height=25};
+      coatBox=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Left=119,Top=144,Width=271};
+      coatBox.Items.Add("Cambiar con cada clic");coatBox.Items.AddRange(Art.PaletteNames);coatBox.SelectedIndex=0;
+      var sizeText=new Label{Text="Tamaño",Left=23,Top=192,Width=90,Height=26};
+      var slider=new TrackBar{Minimum=48,Maximum=145,Value=84,TickFrequency=15,Left=114,Top=183,Width=280};
+      var dotLabel=new Label{Text="Punto rojo",Left=23,Top=239,Width=90,Height=26};
+      var dotSlider=new TrackBar{Minimum=4,Maximum=18,Value=7,TickFrequency=2,Left=114,Top=230,Width=280};
+      point=new CheckBox{Text="Usar punto rojo como cursor temporal",Checked=false,Left=23,Top=279,Width=370,Height=28};
+      taskbar=new CheckBox{Text="Jugar sobre la barra de tareas",Checked=true,Left=23,Top=313,Width=370,Height=28};
+      game=new CheckBox{Text="Pausa automática en juegos y pantalla completa",Checked=GameMode.LoadPreference(),Left=23,Top=347,Width=370,Height=28};
+      startup=new CheckBox{Text="Iniciar con Windows",Left=23,Top=382,Width=185,Height=28};
+      startChoice=new ComboBox{Left=211,Top=382,Width=179,DropDownStyle=ComboBoxStyle.DropDownList,AccessibleName="Versión para el inicio de sesión"};
+      if(!login.IsInstalled)startChoice.Items.Add("Esta copia portable");
+      if(login.IsInstalled||login.InstalledAvailable)startChoice.Items.Add("Versión instalada");
+      startChoice.SelectedIndex=0;
+      startHint=new Label{Left=23,Top=415,Width=368,Height=43,ForeColor=Color.FromArgb(90,82,104),Font=new Font("Segoe UI",8.7f)};
+      toggle=new Button{Text="Pausar",Left=22,Top=467,Width=115,Height=39};
+      var hide=new Button{Text="Ocultar",Left=149,Top=467,Width=115,Height=39};
+      var quit=new Button{Text="Salir",Left=276,Top=467,Width=115,Height=39};
+      Controls.AddRange(new Control[]{title,status,badge,playBox,coatText,coatBox,sizeText,slider,dotLabel,dotSlider,point,startup,startChoice,startHint,taskbar,game,toggle,hide,quit});
       trayImage=TrayArt.Create();Icon=trayImage;trayMenu=new ContextMenuStrip();
       trayMenu.Items.Add("Abrir panel",null,delegate{ShowPanel();});
       pauseMenu=new ToolStripMenuItem("Pausar",null,delegate{TogglePause();});
       trayMenu.Items.Add(pauseMenu);
-      pointMenu=new ToolStripMenuItem("Punto rojo",null,delegate{point.Checked=!point.Checked;}){Checked=true};
-      startMenu=new ToolStripMenuItem("Iniciar con Windows",null,delegate{startup.Checked=!startup.Checked;ApplyStartup();}){Checked=startup.Checked,Enabled=startup.Enabled};
+      pointMenu=new ToolStripMenuItem("Punto rojo",null,delegate{point.Checked=!point.Checked;}){Checked=false};
+      startMenu=new ToolStripMenuItem("Iniciar con Windows",null,delegate{startup.Checked=!startup.Checked;});
       barMenu=new ToolStripMenuItem("Jugar sobre barra",null,delegate{taskbar.Checked=!taskbar.Checked;}){Checked=true};
-      gameMenu=new ToolStripMenuItem("Pausar en juegos",null,delegate{game.Checked=!game.Checked;}){Checked=game.Checked}; trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);trayMenu.Items.Add(barMenu);trayMenu.Items.Add(gameMenu);
+      gameMenu=new ToolStripMenuItem("Pausa automática en juegos",null,delegate{game.Checked=!game.Checked;}){Checked=game.Checked}; trayMenu.Items.Add(pointMenu);trayMenu.Items.Add(startMenu);trayMenu.Items.Add(barMenu);trayMenu.Items.Add(gameMenu);
       trayMenu.Items.Add(new ToolStripSeparator());
       trayMenu.Items.Add("Salir de Pepo",null,delegate{ExitPepo();});
       tray=new NotifyIcon{Icon=trayImage,Text="Aion Pepo",ContextMenuStrip=trayMenu,Visible=true};
       tray.DoubleClick+=delegate{ShowPanel();};
       overlay=new Overlay();
+      yarn=new ToolStripMenuItem("Modo juego · Ovillo");
+      yarn.Click+=delegate{playBox.Checked=!playBox.Checked;};
+      playBox.CheckedChanged+=delegate{
+        yarn.Checked=playBox.Checked;overlay.brain.Play=playBox.Checked;
+        playBox.BackColor=playBox.Checked?Color.FromArgb(197,237,217):Color.FromArgb(249,228,208);
+        if(!paused&&!gamePaused&&!overlayFailed)status.Text=ActiveStatus();
+      };
+      trayMenu.Items.Insert(1,yarn);
+      var carry=new ToolStripMenuItem("Levantar (clic para soltar)");
+      carry.Click+=delegate{overlay.brain.Carry=!overlay.brain.Carry;};
+      trayMenu.Items.Insert(2,carry);
+      coats=new ToolStripMenuItem("Pelaje");
+      for(int i=-1;i<Art.PaletteCount;i++){
+        int index=i;
+        var choice=new ToolStripMenuItem(i<0?"Cambiar con cada clic":Art.PaletteNames[i]);
+        choice.Checked=i<0;
+        choice.Click+=delegate{coatBox.SelectedIndex=index+1;};
+        coats.DropDownItems.Add(choice);
+      }
+      trayMenu.Items.Insert(3,coats);
+      coatBox.SelectedIndexChanged+=delegate{
+        for(int i=0;i<coats.DropDownItems.Count;i++)((ToolStripMenuItem)coats.DropDownItems[i]).Checked=i==coatBox.SelectedIndex;
+        overlay.SetCoat(coatBox.SelectedIndex-1);
+      };
+      trayMenu.Opening+=delegate{RefreshStartup();carry.Text=overlay.brain.Carry?"Soltar a Pepo":"Levantar (clic para soltar)";};
       overlay.Failed=delegate(string msg){overlayRunning=false;overlayFailed=true;cursor.Disable();status.Text=msg;toggle.Enabled=false;pauseMenu.Enabled=false;tray.Text="Aion Pepo - error";};
-      overlay.PaletteChanged=delegate(string name){status.Text="Pelaje: "+name+" | sin red, sin teclado";};
+      overlay.PaletteChanged=delegate(string name){
+        coatName=name;
+        if(!paused&&!gamePaused&&!overlayFailed)status.Text=ActiveStatus();
+        if(Visible){
+          mascot.PaletteIndex=Array.IndexOf(Art.PaletteNames,name);
+          var old=badge.Image;badge.Image=Art.Draw(mascot,108,0,new Brain());old.Dispose();
+        }
+      };
       slider.ValueChanged+=delegate{overlay.PetSize=slider.Value;};
       dotSlider.ValueChanged+=delegate{cursor.DotDiameter=dotSlider.Value;if(point.Checked&&!paused&&!gamePaused&&!cursor.Enable())point.Checked=false;};
       taskbar.CheckedChanged+=delegate{overlay.TaskbarMode=taskbar.Checked;barMenu.Checked=taskbar.Checked;}; game.CheckedChanged+=delegate{gameMenu.Checked=game.Checked;try{GameMode.SavePreference(game.Checked);}catch{}RefreshGameMode(true);};
       point.CheckedChanged+=delegate{pointMenu.Checked=point.Checked;if(!point.Checked||paused||gamePaused)cursor.Disable();else if(!cursor.Enable()){point.Checked=false;status.Text="Punto no disponible; cursor original conservado.";}};
-      startup.Click+=delegate{ApplyStartup();};
+      startup.CheckedChanged+=delegate{ApplyStartup();};
+      startChoice.SelectedIndexChanged+=delegate{if(!syncingStart)startMenu.Text="Iniciar con Windows · "+startChoice.Text;};
+      Activated+=delegate{RefreshStartup();};
+      RefreshStartup();
       toggle.Click+=delegate{TogglePause();};
       hide.Click+=delegate{HidePanel();};
       quit.Click+=delegate{ExitPepo();};
-      showSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v032-Show");
-      quitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v032-Quit");
-      commands=new System.Windows.Forms.Timer{Interval=250};
+      showSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v05e-Show");
+      quitSignal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\AionPepo-v05e-Quit");
+      commands=new System.Windows.Forms.Timer{Interval=180};
       commands.Tick+=delegate{if(quitSignal.WaitOne(0)){ExitPepo();return;}if(showSignal.WaitOne(0))ShowPanel();if(firstShown)RefreshGameMode(false);};commands.Start();
     }
-    void ApplyStartup(){
-      try{StartupPreference.Set(startup.Checked);status.Text=startup.Checked?"Pepo se iniciara con Windows.":"Inicio automatico desactivado.";}
-      catch(Exception ex){try{startup.Checked=StartupPreference.Enabled();}catch{}status.Text=ex.Message;}
-      startMenu.Checked=startup.Checked;
+    public bool VerifyPanel(){
+      bool loginOK=CheckLoginControls();
+      bool pause=game.Checked;
+      bool ok=loginOK&&playBox.Visible&&game.Visible&&ClientRectangle.Contains(playBox.Bounds)&&ClientRectangle.Contains(game.Bounds)
+         &&ClientRectangle.Contains(toggle.Bounds)&&!playBox.Bounds.IntersectsWith(coatBox.Bounds);
+      playBox.Checked=true;
+      ok &= overlay.brain.Play&&yarn.Checked&&game.Checked==pause;
+      yarn.PerformClick();ok &= !playBox.Checked&&!overlay.brain.Play&&game.Checked==pause;
+      coatBox.SelectedIndex=9;ok &= ((ToolStripMenuItem)coats.DropDownItems[9]).Checked;
+      coats.DropDownItems[0].PerformClick();ok &= coatBox.SelectedIndex==0;
+      ObserveGame(true,true,10,true);
+      ok &= gamePaused&&!overlayRunning&&!overlay.Visible&&!cursor.Active;
+      ObserveGame(true,false,10.3,false);ok &= gamePaused&&!overlayRunning;
+      ObserveGame(true,false,10.8,false);ok &= !gamePaused&&overlayRunning&&overlay.Visible;
+      paused=true;ObserveGame(true,true,12,true);ObserveGame(true,false,13,false);
+      ok &= paused&&!gamePaused&&!overlayRunning&&!overlay.Visible;
+      ExitPepo();return ok;
     }
+    void RefreshStartup(){
+      syncingStart=true;
+      try{
+        displayedStart=login.Read();
+        bool active=displayedStart!=StartTarget.None;
+        startup.Checked=startMenu.Checked=active;
+        if(displayedStart==StartTarget.Installed){
+          if(!startChoice.Items.Contains("Versión instalada"))startChoice.Items.Add("Versión instalada");
+          startChoice.SelectedItem="Versión instalada";
+        }
+        if(displayedStart==StartTarget.Portable)startChoice.SelectedIndex=0;
+        if(displayedStart==StartTarget.OtherPortable){
+          if(startChoice.Items.Count==0||!startChoice.Items.Contains("Otra copia portable"))
+            startChoice.Items.Add("Otra copia portable");
+          startChoice.SelectedItem="Otra copia portable";
+        }else startChoice.Items.Remove("Otra copia portable");
+        if(!active){
+          if(!login.IsInstalled&&!login.InstalledAvailable)startChoice.Items.Remove("Versión instalada");
+          if(startChoice.SelectedIndex<0)startChoice.SelectedIndex=0;
+        }
+        startChoice.Enabled=!active&&startChoice.Items.Count>1;
+        startChoice.Visible=startChoice.Items.Count>1;
+        startHint.Text=startChoice.Items.Count>1
+          ?(active?"Destildá para desactivar el inicio o cambiar de versión.":"Elegí la versión y tildá para iniciar con tu sesión.")
+          :(active?"Pepo se abrirá en la bandeja al iniciar sesión.":"Pepo no se abrirá al iniciar sesión.");
+        startMenu.Text="Iniciar con Windows · "+startChoice.Text;
+        startup.Enabled=startMenu.Enabled=true;
+      }catch(Exception ex){
+        startup.Enabled=startMenu.Enabled=startChoice.Enabled=false;
+        startHint.Text=ex.Message;
+      }finally{syncingStart=false;}
+    }
+    void ApplyStartup(){
+      if(syncingStart)return;
+      bool on=startup.Checked;
+      var next=on?(login.IsInstalled||startChoice.SelectedIndex==1?StartTarget.Installed:StartTarget.Portable):StartTarget.None;
+      string error=null;
+      try{login.Set(displayedStart,next);}
+      catch(Exception ex){error=ex.Message;}
+      RefreshStartup();
+      if(error!=null){
+        if(!Visible)ShowPanel();
+        startHint.Text=error;
+      }else startHint.Text=on?"Inicio activado · "+startChoice.Text:"Inicio desactivado. Pepo no se abrirá al iniciar sesión.";
+    }
+    bool CheckLoginControls(){
+      if(!startup.Enabled||!startup.Checked||!startMenu.Checked||startChoice.SelectedIndex!=(login.IsInstalled?0:1))return false;
+      startup.Checked=false;
+      if(startMenu.Checked||login.Read()!=StartTarget.None||startChoice.Enabled==login.IsInstalled)return false;
+      var wanted=login.IsInstalled?StartTarget.Installed:StartTarget.Portable;
+      startChoice.SelectedIndex=0;
+      startup.Checked=true;
+      if(!startMenu.Checked||login.Read()!=wanted)return false;
+      startMenu.PerformClick();
+      if(startup.Checked||login.Read()!=StartTarget.None)return false;
+      startMenu.PerformClick();
+      if(!startup.Checked||login.Read()!=wanted)return false;
+      startup.Checked=false;
+      return login.Read()==StartTarget.None&&!startMenu.Checked&&ClientRectangle.Contains(startHint.Bounds)&&
+        !startHint.Bounds.IntersectsWith(toggle.Bounds)&&!startChoice.Bounds.IntersectsWith(startup.Bounds);
+    }
+    readonly Stopwatch pauseClock=Stopwatch.StartNew();
+    double resumeAt;
     void RefreshGameMode(bool force){
-      bool detected=game.Checked&&GameMode.ForegroundIsGame();
-      if(force||detected!=gamePaused){gamePaused=detected;ApplyPauseState();}
+      ObserveGame(game.Checked,game.Checked&&GameMode.ForegroundIsGame(),pauseClock.Elapsed.TotalSeconds,force);
+    }
+    void ObserveGame(bool enabled,bool detected,double now,bool force){
+      if(detected)resumeAt=now+.65;
+      if(!enabled)resumeAt=0;
+      bool active=enabled&&(detected||now<resumeAt);
+      if(force||active!=gamePaused){gamePaused=active;ApplyPauseState();}
     }
     void TogglePause(){paused=!paused;RefreshGameMode(true);}
     void ApplyPauseState(){
@@ -555,7 +573,7 @@ namespace AionPepo
         if(point.Checked&&!cursor.Enable())point.Checked=false;
       }
       toggle.Text=paused?"Reanudar":"Pausar";pauseMenu.Text=toggle.Text;
-      status.Text=overlayFailed?"Error de mascota; cursor original.":paused?"Pausado manualmente":gamePaused?"Juego/pantalla completa: pausado":"Modo local - sin red, sin teclado";
+      status.Text=overlayFailed?"Error de mascota; cursor original.":paused?"Pausado manualmente":gamePaused?"Juego/pantalla completa: pausado":ActiveStatus();
       tray.Text=paused?"Aion Pepo - pausado":gamePaused?"Aion Pepo - pausa en juego":"Aion Pepo";
     }
     void HidePanel(){if(!exitRequested)Hide();}
@@ -581,54 +599,22 @@ namespace AionPepo
     [STAThread]static int Main(string[] args){
       if(args.Length>0&&args[0]=="--watch")return CursorLease.Watch(args);
       if(args.Length==1&&args[0]=="--restore-cursor")return CursorLease.Restore()?0:6;
-      if(args.Length==1&&args[0]=="--quit"){try{using(var signal=EventWaitHandle.OpenExisting(@"Local\AionPepo-v032-Quit"))signal.Set();return 0;}catch{return 23;}}
-      if(args.Length==2&&args[0]=="--self-test"){
-        try{
-          Motion m=new Motion();m.Tick(300,300,.033);m.Tick(600,300,.033);if(m.Pose!=Pose.Walk)return 11;
-          m.Click(1);m.Tick(600,300,.033);if(m.Pose!=Pose.Pounce||m.PaletteIndex!=1)return 12;
-          for(int i=0;i<450;i++)m.Tick(600,300,.033);if(m.Pose!=Pose.Sleep||m.PaletteIndex!=1)return 13;
-          for(int i=0;i<Art.PaletteCount-1;i++)m.Click(1);
-          if(m.PaletteIndex!=0)return 14;
-          m.Click(2);if(m.PaletteIndex!=2)return 15;
-          double before=m.Y; m.Tick(600,50,.033);if(m.Y>=before||Math.Abs(m.Tilt)<.1)return 16;
-          m.Tick(150,50,.033);if(m.Right)return 17;
-          for(int i=0;i<450;i++)m.Tick(150,50,.033);if(Math.Abs(Math.Sqrt((150-m.X)*(150-m.X)+(50-m.Y)*(50-m.Y))-m.Gap)>2)return 18;
-          string cur=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"red-dot.cur");CursorLease.WriteCursor(cur);IntPtr h=Native.LoadCursorFromFile(cur);if(h==IntPtr.Zero)return 19;Native.DestroyCursor(h);using(var icon=TrayArt.Create())using(var f=File.Create(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"pepo.ico")))icon.Save(f);if(!StartupPreference.SelfTest(Path.GetDirectoryName(Path.GetFullPath(args[1]))))return 22;
-          double shelf=TaskbarGeometry.Perch(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1040),1052,84,false);if(Double.IsNaN(shelf)||Math.Abs(shelf-1019)>0.01)return 24;
-          if(!Double.IsNaN(TaskbarGeometry.Perch(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1040),500,84,false)))return 25;
-          m.Tick(500,1060,.033,shelf);for(int i=0;i<180;i++)m.Tick(500,1060,.033,shelf);if(!m.Perched||Math.Abs(m.Y-shelf)>.05)return 26;
-          int palette=m.PaletteIndex;m.Click(1);m.Tick(500,1060,.033,shelf);if(m.Pose!=Pose.Swat||m.PaletteIndex!=(palette+1)%Art.PaletteCount)return 27;
-          m.Tick(500,500,.033);if(m.Perched||m.Y>=shelf)return 28;
-          if(!GameMode.KnownGame("javaw","Minecraft 1.21.4")||!GameMode.KnownGame("Minecraft.Windows","")||!GameMode.KnownGame("applicationframehost","Minecraft")||GameMode.KnownGame("javaw","IDE")||!GameMode.IsFullscreen(new Rectangle(0,0,1920,1080),new Rectangle(0,0,1920,1080))||GameMode.IsFullscreen(new Rectangle(0,0,1920,1040),new Rectangle(0,0,1920,1080)))return 32; PointF shoulder=new PointF(67,61),aim=new PointF(92,80);
-          var exact=SwatAim.Tip(shoulder,aim,.17);if(Math.Abs(exact.X-aim.X)>.01||Math.Abs(exact.Y-aim.Y)>.01)return 30;
-          var far=SwatAim.Tip(shoulder,new PointF(180,180),.17);if(Math.Sqrt((far.X-67)*(far.X-67)+(far.Y-61)*(far.Y-61))>36.01)return 31;
-          using(var board=new Bitmap(840,280))using(var g2=Graphics.FromImage(board)){
-            g2.Clear(Color.FromArgb(32,35,44));
-            for(int i=0;i<3;i++){
-              int ax=i==0?190:i==1?170:86,ay=i==0?181:i==1?112:181;
-              using(var bar=new SolidBrush(Color.FromArgb(55,58,68)))g2.FillRectangle(bar,i*280,174,280,106);
-              using(var im=Art.Frame(Pose.Swat,1.5,i!=2,.17,145,i+1,0,64,ax,ay))g2.DrawImage(im,i*280,0);
-              using(var pb=new SolidBrush(Color.FromArgb(241,57,51)))g2.FillEllipse(pb,i*280+ax-3,ay-3,7,7);
-            }
-            board.Save(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"preview-zarpazo.png"),ImageFormat.Png);
+      if(args.Length==1&&args[0]=="--quit"){try{using(var signal=EventWaitHandle.OpenExisting(@"Local\AionPepo-v05e-Quit"))signal.Set();return 0;}catch{return 23;}}
+      if(args.Length==1&&args[0]=="--check-panel"){
+        Native.SetProcessDPIAware();Application.EnableVisualStyles();
+        return StartupPreference.IsolatedTest(delegate(StartupPreference temp){
+          using(var panel=new ControlPanel(false,temp)){
+            panel.Show();Application.DoEvents();return panel.VerifyPanel();
           }
-          string small=Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"red-dot-small-test.cur");CursorLease.WriteCursor(small,4);IntPtr sh=Native.LoadCursorFromFile(small);if(sh==IntPtr.Zero)return 29;Native.DestroyCursor(sh);File.Delete(small);
-          using(var preview=new Bitmap(440,180))using(var pg=Graphics.FromImage(preview))using(var cat=Art.Frame(Pose.Swat,1.3,true,.17,145,1,0))using(var bar=new SolidBrush(Color.FromArgb(48,50,60)))using(var dot=new SolidBrush(Color.FromArgb(241,57,51))){pg.Clear(Color.FromArgb(30,32,40));pg.FillRectangle(bar,0,130,440,50);pg.DrawImage(cat,140,21);pg.FillEllipse(dot,263,145,7,7);preview.Save(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1])),"preview-taskbar.png"),ImageFormat.Png);}
-          using(var sheet=new Bitmap(800,440))using(var g=Graphics.FromImage(sheet)){
-            g.Clear(Color.FromArgb(35,38,50));
-            var poses=new[]{Pose.Idle,Pose.Walk,Pose.Pounce,Pose.Sleep,Pose.Idle,Pose.Walk,Pose.Pounce,Pose.Sleep};
-            for(int i=0;i<Art.PaletteCount;i++)using(var im=Art.Frame(poses[i],1.2,i%2==0,.21,175,i,(i%3-1)*21)){
-              int x=i%4*200,y=i/4*220;
-              g.DrawImage(im,x+12,y+4);
-              using(var f=new Font("Segoe UI",13,FontStyle.Bold))using(var b=new SolidBrush(Color.FromArgb(240,224,212)))g.DrawString(Art.PaletteNames[i],f,b,x+52,y+184);
-            }
-            sheet.Save(args[1],ImageFormat.Png);
-          }
-          return 0;
-        }catch{return 20;}
+        })?0:1;
       }
+      if(args.Length==2&&args[0]=="--smoke")return Tests.Smoke(args[1]);
+      if(args.Length==2&&args[0]=="--strip")return Sequence.Strip(args[1]);
+      if(args.Length==2&&args[0]=="--demo")return TextDemo.Demo(args[1]);
+      if(args.Length==2&&args[0]=="--windows-demo")return Preview.Demo(args[1]);
+      if(args.Length==2&&args[0]=="--test")return Tests.Run(args[1]);
       bool startupMode=args.Length==1&&args[0]=="--startup";if(args.Length!=0&&!startupMode)return 2;
-      bool created;using(var instance=new Mutex(true,@"Local\AionPepo-V03",out created)){if(!created){if(!startupMode)try{using(var signal=EventWaitHandle.OpenExisting(@"Local\AionPepo-v032-Show"))signal.Set();}catch{}return 21;}Native.SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new ControlPanel(startupMode));return 0;}
+      bool created;using(var instance=new Mutex(true,@"Local\AionPepo-V05e",out created)){if(!created){if(!startupMode)try{using(var signal=EventWaitHandle.OpenExisting(@"Local\AionPepo-v05e-Show"))signal.Set();}catch{}return 21;}Native.SetProcessDPIAware();Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new ControlPanel(startupMode));return 0;}
     }
   }
 }

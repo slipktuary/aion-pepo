@@ -3,126 +3,206 @@ using System.IO;
 using System.Reflection;
 using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace AionPepoInstaller
-{
- static class Setup
- {
-   static readonly string[] Files={"AionPepo.exe","red-dot.cur","README.md","Program.cs"};
-   static string Target{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","AionPepo");}}
-   static string Link{get{return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Aion Pepo.lnk");}}
-   static string Marker{get{return Path.Combine(Target,".aion-pepo-install");}}
-   static string UninstallKey=@"Software\Microsoft\Windows\CurrentVersion\Uninstall\AionPepo";
-   static string Source{get{return Assembly.GetExecutingAssembly().Location;}}
-   static string App{get{return Path.Combine(Target,"AionPepo.exe");}}
-   static string SetupFile{get{return Path.Combine(Target,"AionPepo-Setup.exe");}}
-   static string Mark="AionPepo-Installer-0.3";
-   static bool Owned(){return Directory.Exists(Target)&&!IsLink(Target)&&File.Exists(Marker)&&!IsLink(Marker)&&File.ReadAllText(Marker)==Mark;}
-   static bool IsLink(string p){return (File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0;}
-   static byte[] Bytes(string f){using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream(f)){if(stream==null)throw new Exception("Falta recurso: "+f);using(var ms=new MemoryStream()){stream.CopyTo(ms);return ms.ToArray();}}}
-   static string Hash(byte[] b){using(var h=SHA256.Create())return BitConverter.ToString(h.ComputeHash(b)).Replace("-","");}
-   static void CheckPayload(){
-     if(Hash(Bytes("AionPepo.exe"))!="__APP_SHA256__")throw new Exception("Aplicacion alterada");
-     if(Hash(Bytes("red-dot.cur"))!="__CURSOR_SHA256__")throw new Exception("Cursor alterado");
-     foreach(string f in Files)if(Bytes(f).Length==0)throw new Exception("Recurso vacio: "+f);
-   }
-   static dynamic Shortcut(string file){
-     dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
-     return shell.CreateShortcut(file);
-   }
-   static bool FitsLink(){return !File.Exists(Link)||String.Equals((string)Shortcut(Link).TargetPath,App,StringComparison.OrdinalIgnoreCase);}
-   static void CheckTarget(){
-     string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-     string expected=Path.Combine(local,"Programs","AionPepo");
-     if(!String.Equals(Path.GetFullPath(Target),expected,StringComparison.OrdinalIgnoreCase))throw new Exception("Ruta inesperada");
-     string parent=Path.GetDirectoryName(Target);
-     if(Directory.Exists(parent)&&IsLink(parent))throw new Exception("Carpeta Programs es un enlace");
-     if(Directory.Exists(Target)&&!Owned())throw new Exception("Ya existe una carpeta ajena con ese nombre; no se modifica.");
-     if(!FitsLink())throw new Exception("Ya existe un acceso directo ajeno con el nombre Aion Pepo.");
-     using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey)){if(key!=null&&!String.Equals(key.GetValue("InstallLocation") as string,Target,StringComparison.OrdinalIgnoreCase))throw new Exception("Ya existe una referencia de desinstalacion distinta.");}
-   }
-   static bool AppRunning(){
-     foreach(var p in Process.GetProcessesByName("AionPepo")){
-       using(p){try{if(String.Equals(p.MainModule.FileName,App,StringComparison.OrdinalIgnoreCase))return true;}catch{}}
-     }return false;
-   }
-   static void Install(){
-     CheckPayload();CheckTarget();
-     if(AppRunning())throw new Exception("Cerra la copia instalada de Pepo antes de actualizarla.");
-     bool fresh=!Directory.Exists(Target);Directory.CreateDirectory(Target);
-     if(fresh)File.WriteAllText(Marker,Mark);
-     foreach(string f in Files){
-       string dest=Path.Combine(Target,f);
-       if(File.Exists(dest)&&IsLink(dest))throw new Exception("Archivo instalado es un enlace: "+f);
-       File.WriteAllBytes(dest,Bytes(f));if(Hash(File.ReadAllBytes(dest))!=Hash(Bytes(f)))throw new Exception("Verificacion fallida: "+f);
-     }
-     if(!String.Equals(Source,SetupFile,StringComparison.OrdinalIgnoreCase)){
-       if(File.Exists(SetupFile)&&IsLink(SetupFile))throw new Exception("Instalador existente es un enlace");
-       File.Copy(Source,SetupFile,true);
-     }
-     dynamic link=Shortcut(Link);link.TargetPath=App;link.WorkingDirectory=Target;link.Description="Pepo, gatito de escritorio";link.Save();
-     if(!FitsLink()||!File.Exists(Link))throw new Exception("No se pudo verificar acceso directo");
-     using(var key=Registry.CurrentUser.CreateSubKey(UninstallKey)){
-       key.SetValue("DisplayName","Aion Pepo");
-       key.SetValue("DisplayVersion","0.4.2");
-       key.SetValue("Publisher","Aion Pepo");
-       key.SetValue("InstallLocation",Target);
-       key.SetValue("DisplayIcon",App);
-       key.SetValue("UninstallString","\""+SetupFile+"\" --uninstall");
-       key.SetValue("NoModify",1,RegistryValueKind.DWord);
-       key.SetValue("NoRepair",1,RegistryValueKind.DWord);
-       key.SetValue("EstimatedSize",64,RegistryValueKind.DWord);
-     }
-   }
-   static void StartUninstall(){
-     CheckTarget();if(!Owned())throw new Exception("No hay una instalacion reconocida.");
-     if(AppRunning())throw new Exception("Cerra primero Pepo desde su panel; asi se restaura el cursor.");
-     // Do not delete a running executable; a temporary copy handles only these exact installed files.
-     string temp=Path.Combine(Path.GetTempPath(),"AionPepo-Uninstall-"+Guid.NewGuid().ToString("N")+".exe");
-     File.Copy(Source,temp,false);
-     using(var current=Process.GetCurrentProcess()){
-       Process.Start(new ProcessStartInfo(temp,"--remove "+current.Id+" "+current.StartTime.ToUniversalTime().Ticks){UseShellExecute=false});
-     }
-   }
-   static void Remove(string[] args){
-     int pid;long ticks;if(args.Length!=3||!int.TryParse(args[1],out pid)||!long.TryParse(args[2],out ticks))throw new Exception("Parametros invalidos.");
-     try{using(var parent=Process.GetProcessById(pid)){if(parent.StartTime.ToUniversalTime().Ticks==ticks&&!parent.WaitForExit(15000))throw new Exception("El instalador no cerro.");}}catch(ArgumentException){}
-     CheckTarget();if(!Owned())throw new Exception("La instalacion no coincide.");if(AppRunning())throw new Exception("Pepo esta activo. Cerralo antes de desinstalar.");
-     string start=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup),"Aion Pepo.lnk");
-     if(File.Exists(start)&&!IsLink(start)){
-       dynamic shortcut=Shortcut(start);
-       if(String.Equals((string)shortcut.TargetPath,App,StringComparison.OrdinalIgnoreCase)&&String.Equals((string)shortcut.Arguments,"--startup",StringComparison.Ordinal))File.Delete(start);
-     }
-     if(File.Exists(Link)&&FitsLink())File.Delete(Link);
-     foreach(string f in Files){string path=Path.Combine(Target,f);if(File.Exists(path)){if(IsLink(path))throw new Exception("Enlace encontrado");File.Delete(path);}}
-     string preference=Path.Combine(Target,".pepo-game-mode");if(File.Exists(preference)&&!IsLink(preference)){string value=File.ReadAllText(preference);if(value=="on"||value=="off")File.Delete(preference);}
-     if(File.Exists(SetupFile)){if(IsLink(SetupFile))throw new Exception("Enlace encontrado");File.Delete(SetupFile);}
-     using(var key=Registry.CurrentUser.OpenSubKey(UninstallKey)){if(key!=null&&!String.Equals(key.GetValue("InstallLocation") as string,Target,StringComparison.OrdinalIgnoreCase))throw new Exception("Referencia distinta.");}
-     Registry.CurrentUser.DeleteSubKey(UninstallKey,false);File.Delete(Marker);
-     if(Directory.GetFileSystemEntries(Target).Length==0)Directory.Delete(Target,false);
-     MessageBox.Show("Pepo desinstalado. Si dejaste otros archivos en su carpeta, quedaron intactos.","Aion Pepo",MessageBoxButtons.OK,MessageBoxIcon.Information);
-   }
-   [STAThread]static int Main(string[] args)
-   {
-     try{
-       if(args.Length==1&&args[0]=="--verify"){CheckPayload();return 0;}
-       if(args.Length==1&&args[0]=="--install"){Install();return 0;}
-       if(args.Length>0&&args[0]=="--remove"){Remove(args);return 0;}
-       if(args.Length==1&&args[0]=="--uninstall"){
-         if(MessageBox.Show("Desinstalar Aion Pepo de este usuario?","Aion Pepo",MessageBoxButtons.YesNo,MessageBoxIcon.Question)==DialogResult.Yes)StartUninstall();return 0;
-       }
-       if(args.Length!=0)return 2;
-       Application.EnableVisualStyles();
-       if(MessageBox.Show("Instalar Aion Pepo 0.4.2 para tu usuario?\n\nGatito de escritorio, ocho colores y punto rojo opcional.\nSin red, sin administrador, inicio automatico opcional y desactivado por defecto.\n\nSe agrega un acceso directo al menu Inicio y se puede desinstalar desde Configuracion > Aplicaciones.","Aion Pepo - Instalador",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return 0;
-       Install();
-       if(MessageBox.Show("Aion Pepo ya esta instalado. Queres abrirlo ahora?","Aion Pepo",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)Process.Start(new ProcessStartInfo(App){WorkingDirectory=Target,UseShellExecute=true});
-       return 0;
-     }catch(Exception ex){
-       if(args.Length==0||args[0]=="--uninstall"||args[0]=="--remove")MessageBox.Show(ex.Message,"Aion Pepo - Error",MessageBoxButtons.OK,MessageBoxIcon.Warning);
-       return 1;
-     }
-   }
- }
+[assembly: AssemblyProduct("Aion Pepo Chibi · Instalador")]
+[assembly: AssemblyVersion("0.5.0.0")]
+[assembly: AssemblyFileVersion("0.5.0.0")]
+[assembly: AssemblyInformationalVersion("0.5.0")]
+
+namespace AionPepoInstaller {
+    enum Operation { Install=10, Update=11, Repair=12 }
+
+    sealed partial class Setup {
+        const string VersionName="0.5.0";
+        const string Mark="AionPepo-Installer-0.3";
+        const string PayloadHash="__APP_SHA256__";
+        const string Public042="B3089D9B01F6222CE2B60A63C17521EB0D5B233BBC67BC4BFD167A74153F70E3";
+        const string PreviousHash="160337EB9352F4BDDBF04F48DC5503F01A6F4FBEEF3768643CD1A338A70F5E1A";
+        static readonly string Source=Assembly.GetExecutingAssembly().Location;
+        readonly string Target,Menu,Login,Key,Marker,App,Installer;
+        readonly bool testing;
+        string installedVersion;
+
+        // The real location is never supplied by the command line or the registry.
+        Setup(string testRoot=null) {
+            testing=testRoot!=null;
+            string local=testing?testRoot:Folder(Environment.SpecialFolder.LocalApplicationData);
+            Target=Path.Combine(local,"Programs","AionPepo");
+            Menu=Path.Combine(testing?Path.Combine(testRoot,"Menu"):Folder(Environment.SpecialFolder.Programs),"Aion Pepo.lnk");
+            Login=Path.Combine(testing?Path.Combine(testRoot,"Startup"):Folder(Environment.SpecialFolder.Startup),"Aion Pepo.lnk");
+            Key=testing?@"Software\AionPepoTests-"+Guid.NewGuid().ToString("N"):
+                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\AionPepo";
+            Marker=Path.Combine(Target,".aion-pepo-install");
+            App=Path.Combine(Target,"AionPepo.exe");
+            Installer=Path.Combine(Target,"AionPepo-Setup.exe");
+        }
+        static string Folder(Environment.SpecialFolder special) {
+            string value=Environment.GetFolderPath(special);
+            if(String.IsNullOrEmpty(value)||!Path.IsPathRooted(value))throw new IOException("No se encontró la carpeta de usuario "+special+".");
+            return value;
+        }
+        static bool Same(string a,string b){return String.Equals(a,b,StringComparison.OrdinalIgnoreCase);}
+        static void CheckPath(string path,bool directory=false) {
+            FileAttributes attr;
+            try { attr=File.GetAttributes(path); }
+            catch(FileNotFoundException){return;}
+            catch(DirectoryNotFoundException){return;}
+            if((attr&FileAttributes.ReparsePoint)!=0||((attr&FileAttributes.Directory)!=0)!=directory)
+                throw new IOException("Ruta no compatible. Se conservó "+path);
+        }
+        static string Hash(byte[] bytes) {
+            using(var sha=SHA256.Create())return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
+        }
+        static byte[] Payload() {
+            using(var src=Assembly.GetExecutingAssembly().GetManifestResourceStream("AionPepo.exe"))
+            using(var buffer=new MemoryStream()) {
+                if(src==null)throw new IOException("Falta el programa en el instalador.");
+                src.CopyTo(buffer);byte[] bytes=buffer.ToArray();
+                if(Hash(bytes)!=PayloadHash)throw new IOException("No se pudo verificar el programa incluido.");
+                return bytes;
+            }
+        }
+        static void Shortcut(string path, Action<dynamic> action) {
+            object shell=null,link=null;
+            try {
+                shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));
+                link=((dynamic)shell).CreateShortcut(path);
+                action(link);
+            } finally {
+                if(link!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(link);
+                if(shell!=null)System.Runtime.InteropServices.Marshal.FinalReleaseComObject(shell);
+            }
+        }
+        bool OwnShortcut(string path,string args) {
+            if(!File.Exists(path))return false;
+            CheckPath(path);
+            bool owns=false;
+            Shortcut(path,delegate(dynamic link){owns=Same((string)link.TargetPath,App)&&(string)link.Arguments==args;});
+            return owns;
+        }
+        void WriteShortcut(string path,string args) {
+            Shortcut(path,delegate(dynamic link){
+                link.TargetPath=App;link.WorkingDirectory=Target;link.Arguments=args;
+                link.Description="Aion Pepo Chibi";link.Save();
+            });
+            if(!OwnShortcut(path,args))throw new IOException("No se pudo comprobar el acceso directo.");
+        }
+
+        static Version ParseRelease(string value) {
+            // 0.5-preview5 and 0.5.0-preview5 are the same build. A final release
+            // is newer than any preview of that same major/minor/patch.
+            var match=System.Text.RegularExpressions.Regex.Match(value,@"^(\d+)\.(\d+)(?:\.(\d+))?(?:-preview(\d*))?$");
+            if(!match.Success)throw new IOException("Versión instalada desconocida. Se conservó la instalación.");
+            int patch=match.Groups[3].Success?Int32.Parse(match.Groups[3].Value):0;
+            int preview=!match.Groups[4].Success?Int32.MaxValue:
+                match.Groups[4].Length==0?0:Int32.Parse(match.Groups[4].Value);
+            var v=new Version(Int32.Parse(match.Groups[1].Value),Int32.Parse(match.Groups[2].Value),patch,preview);
+            return v;
+        }
+        Operation Detect() {
+            CheckPath(Path.GetDirectoryName(Target),true);CheckPath(Target,true);
+            CheckPath(Marker);CheckPath(App);CheckPath(Installer);
+            CheckPath(Path.GetDirectoryName(Menu),true);CheckPath(Menu);
+            bool existing=Directory.Exists(Target);
+            if(existing&&(!File.Exists(Marker)||File.ReadAllText(Marker)!=Mark))
+                throw new IOException("La carpeta existente no pertenece al instalador de Aion Pepo. No se modificó.");
+            if(File.Exists(Menu)&&!OwnShortcut(Menu,""))
+                throw new IOException("Hay otro acceso llamado Aion Pepo en el menú Inicio. Se conservó.");
+            installedVersion=null;
+            using(var key=Registry.CurrentUser.OpenSubKey(Key)){
+                if(key!=null){
+                    if(!Same(key.GetValue("InstallLocation") as string,Target))
+                        throw new IOException("La ubicación registrada es distinta. No se modificó.");
+                    installedVersion=key.GetValue("DisplayVersion") as string;
+                }
+            }
+            if(!existing&&installedVersion==null)return Operation.Install;
+            if(File.Exists(App)){
+                // Older builds have no useful file version. Prefer the registry
+                // for those builds and the higher of the two for newer builds.
+                var info=FileVersionInfo.GetVersionInfo(App);
+                if(info.FileMajorPart>0||info.FileMinorPart>=5){
+                    // Preview build 0.5.0.5 predates final 0.5.0.0. Use the product
+                    // version so the fourth file-version component cannot invert the order.
+                    var disk=ParseRelease(info.ProductVersion);
+                    if(String.IsNullOrEmpty(installedVersion)||disk>ParseRelease(installedVersion))
+                        installedVersion=info.ProductVersion;
+                }else if(String.IsNullOrEmpty(installedVersion)){
+                    string hash=Hash(File.ReadAllBytes(App));
+                    if(hash==PreviousHash)installedVersion="0.4.2-preview";
+                    if(hash==Public042)installedVersion="0.4.2";
+                }
+            }
+            if(String.IsNullOrEmpty(installedVersion)){installedVersion="anterior";return Operation.Update;}
+            int result=ParseRelease(installedVersion).CompareTo(ParseRelease(VersionName));
+            if(result>0)throw new IOException("Ya tenés una versión más nueva ("+installedVersion+"). Se conserva.");
+            return result==0?Operation.Repair:Operation.Update;
+        }
+
+        bool IsRunning() {
+            foreach(var process in Process.GetProcessesByName("AionPepo")){
+                using(process)try{if(Same(process.MainModule.FileName,App))return true;}
+                catch(System.ComponentModel.Win32Exception){}catch(InvalidOperationException){}
+            }
+            return false;
+        }
+        void CloseInstalled() {
+            if(!IsRunning())return;
+            if(testing)throw new IOException("La copia de prueba está abierta.");
+            RequestExit();
+        }
+        void RequestExit() {
+            if(!IsRunning())return;
+            string signalName=FileVersionInfo.GetVersionInfo(App).FileMinorPart>=5?
+                @"Local\AionPepo-v05e-Quit":@"Local\AionPepo-v032-Quit";
+            try{using(var signal=EventWaitHandle.OpenExisting(signalName))signal.Set();}
+            catch(WaitHandleCannotBeOpenedException){}
+            for(int i=0;i<50&&IsRunning();i++)Thread.Sleep(100);
+            if(IsRunning())throw new IOException("Cerrá Pepo desde la bandeja con «Salir de Pepo» y volvé a intentar.");
+        }
+        void Run() {
+            byte[] bytes=Payload();
+            Operation op=Detect();
+            using(var dialog=Confirmation(op)){
+                if(dialog.ShowDialog()!=DialogResult.OK)return;
+            }
+            CloseInstalled();
+            Install(op,bytes,false);
+            string done=op==Operation.Install?"instalado":op==Operation.Update?"actualizado":"reparado";
+            bool portable=false;
+            try {using(var instance=Mutex.OpenExisting(@"Local\AionPepo-V05e"))portable=true;}
+            catch(WaitHandleCannotBeOpenedException){}
+            if(portable){
+                MessageBox.Show("Pepo se ha "+done+". Cerrá la copia portable desde la bandeja y abrí Aion Pepo desde Inicio.","Aion Pepo");
+            }else if(MessageBox.Show("Pepo se ha "+done+". ¿Querés abrirlo ahora?","Aion Pepo",MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes){
+                Process.Start(new ProcessStartInfo(App){WorkingDirectory=Target,UseShellExecute=true});
+            }
+        }
+        [STAThread] static int Main(string[] args) {
+            try {
+                if(args.Length==1&&args[0]=="--verify"){Payload();return 0;}
+                if(args.Length==1&&args[0]=="--detect"){Payload();return (int)new Setup().Detect();}
+                if(args.Length>=1&&args[0]=="--self-test")return SelfTest(args);
+                Application.EnableVisualStyles();
+                var setup=new Setup();
+                if(args.Length==3&&args[0]=="--remove")WaitForParent(args);
+                bool acquired;
+                using(var mutex=new Mutex(true,@"Local\AionPepo-Setup-v05",out acquired)){
+                    if(!acquired)throw new IOException("Ya hay un instalador de Pepo abierto.");
+                    if(args.Length==0)setup.Run();
+                    else if(args.Length==1&&args[0]=="--uninstall")setup.Uninstall();
+                    else if(args.Length==3&&args[0]=="--remove")setup.FinishRemoval();
+                    else return 2;
+                }
+                return 0;
+            }catch(Exception ex){
+                if(args.Length==0||args[0]=="--uninstall"||args[0]=="--remove")
+                    MessageBox.Show(ex.Message,"Aion Pepo",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                return 1;
+            }
+        }
+    }
 }
